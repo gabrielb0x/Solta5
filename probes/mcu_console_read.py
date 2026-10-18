@@ -84,8 +84,16 @@ def mask(b, n=4):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM3")
+    ap.add_argument("--port", default=None)
     a = ap.parse_args()
+    try:
+        from core.serial_port import resolve_serial_port as _rsp
+    except ImportError:
+        import os as _os, sys as _sys
+        _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        from core.serial_port import resolve_serial_port as _rsp
+    a.port = _rsp(getattr(a, 'port', None))
+
 
     print(f"[*] {a.port} @ 19200 8N1 (READ-ONLY)")
     s = serial.Serial(a.port, 19200, timeout=0.2)

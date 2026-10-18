@@ -57,10 +57,18 @@ def decode(sub, p):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM3")
+    ap.add_argument("--port", default=None)
     ap.add_argument("--baud", type=int, default=19200)
     ap.add_argument("--jsonl", default="", help="дублировать кадры в JSONL-файл")
     a = ap.parse_args()
+    try:
+        from core.serial_port import resolve_serial_port as _rsp
+    except ImportError:
+        import os as _os, sys as _sys
+        _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        from core.serial_port import resolve_serial_port as _rsp
+    a.port = _rsp(getattr(a, 'port', None))
+
 
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     s = serial.Serial(a.port, a.baud, timeout=0.5)

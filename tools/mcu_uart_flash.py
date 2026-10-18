@@ -261,13 +261,21 @@ def get_ver(r, label="get_ver", timeout=3.0, tries=6, fatal=True):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM3")
+    ap.add_argument("--port", default=None)
     ap.add_argument("--fw", required=True)
     ap.add_argument("--md5", default="", help="ожидаемый MD5 (обязательно для записи)")
     ap.add_argument("--no-activate", action="store_true",
                     help="РЕПЕТИЦИЯ: залить все чанки + dfu_verify, но НЕ слать dfu_active "
                          "(необратимый шаг). Рабочая прошивка не трогается — безопасная проба.")
     a = ap.parse_args()
+    try:
+        from core.serial_port import resolve_serial_port as _rsp
+    except ImportError:
+        import os as _os, sys as _sys
+        _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        from core.serial_port import resolve_serial_port as _rsp
+    a.port = _rsp(getattr(a, 'port', None))
+
 
     fw = open(a.fw, "rb").read()
     md5 = hashlib.md5(fw).hexdigest()

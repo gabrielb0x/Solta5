@@ -75,10 +75,18 @@ def decode_a1(f):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM3")
+    ap.add_argument("--port", default=None)
     ap.add_argument("--listen", type=float, default=5.0)
     ap.add_argument("--max", type=int, default=8, help="сколько кадров каждого типа печатать")
     a = ap.parse_args()
+    try:
+        from core.serial_port import resolve_serial_port as _rsp
+    except ImportError:
+        import os as _os, sys as _sys
+        _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        from core.serial_port import resolve_serial_port as _rsp
+    a.port = _rsp(getattr(a, 'port', None))
+
 
     print(f"[*] слушаю {a.port} @ 19200 (READ-ONLY, только наблюдение)")
     s = serial.Serial(a.port, 19200, timeout=0.2)

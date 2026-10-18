@@ -117,7 +117,7 @@ def show(out_path):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM5")
+    ap.add_argument("--port", default=None)
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--slot", type=float, default=3.0, help="секунд на бод-рейт")
     ap.add_argument("--minutes", type=float, default=0, help="авто-стоп через N мин (0 = пока не убьют)")
@@ -125,6 +125,14 @@ if __name__ == "__main__":
     ap.add_argument("--baud", type=int, default=0, help="один бод-рейт вместо sweep (напр. 19200)")
     ap.add_argument("--show", metavar="LOG", help="показать сводку по лог-файлу и выйти")
     a = ap.parse_args()
+    try:
+        from core.serial_port import resolve_serial_port as _rsp
+    except ImportError:
+        import os as _os, sys as _sys
+        _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        from core.serial_port import resolve_serial_port as _rsp
+    a.port = _rsp(getattr(a, 'port', None))
+
     if a.show:
         show(a.show)
     else:

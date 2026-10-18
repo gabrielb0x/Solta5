@@ -53,7 +53,7 @@ class Reader:
 
 
 def main():
-    s = serial.Serial("COM3", 19200, timeout=0.2)
+    s = serial.Serial(__import__("sys").path.insert(0, __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__)))) or __import__("core.serial_port", fromlist=["resolve_serial_port"]).resolve_serial_port(), 19200, timeout=0.2)
     r = Reader(s)
     try:
         # warmup
