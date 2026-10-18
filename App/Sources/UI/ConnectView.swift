@@ -5,7 +5,6 @@ struct ConnectView: View {
     @EnvironmentObject var model: AppModel
     @State private var showLogin = false
     @State private var showManual = false
-    @State private var showSettings = false
 
     /// Nearby devices, yours first, then other Scooter 5 Pros, then other Xiaomi gear.
     private var nearby: [DiscoveredScooter] {
@@ -41,11 +40,12 @@ struct ConnectView: View {
                 }
             }
             .padding(16)
+            .padding(.bottom, 72) // clear the floating glass navbar
         }
         .onAppear { model.ble.startScan() }
         .sheet(isPresented: $showLogin) { LoginSheet() }
         .sheet(isPresented: $showManual) { ManualKeySheet() }
-        .sheet(isPresented: $showSettings) { SettingsSheet() }
+        .sheet(item: $model.pinRequiredDevice) { device in SharingPinSheet(device: device) }
     }
 
     private var header: some View {
@@ -55,10 +55,6 @@ struct ConnectView: View {
                 Text("Xiaomi Scooter 5 Pro").font(.subheadline).foregroundStyle(Theme.dim)
             }
             Spacer()
-            Button { showSettings = true } label: {
-                Image(systemName: "gearshape").font(.title3).padding(12)
-            }
-            .glassButton()
         }
         .padding(.top, 12)
     }

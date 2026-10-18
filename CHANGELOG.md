@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.2.0] — 2026-10-18
+
+### Fixed
+- **PIN-protected shared scooters**: tapping a device shared to your account
+  with a Mi Home sharing PIN now opens a prompt to enter that PIN, so you can
+  actually fetch its key. Before, it only showed an error with no way to type
+  the PIN.
+
+### Changed
+- Settings moved out of the loose gear button and into a floating Liquid Glass
+  navbar at the bottom of the screen (Scooter / Settings). The dashboard's
+  Settings menu entry was removed in favour of the navbar.
+
 ## [1.1.0] — 2026-10-18
 
 ### Fixed

@@ -16,6 +16,7 @@ struct Solta5App: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @State private var showSettings = false
 
     var body: some View {
         ZStack {
@@ -29,6 +30,17 @@ struct RootView: View {
             }
             .transition(.opacity)
 
+            if !model.rideMode {
+                VStack {
+                    Spacer()
+                    GlassNavBar(current: showSettings ? .settings : .scooter) { tab in
+                        showSettings = (tab == .settings)
+                    }
+                    .padding(.bottom, 8)
+                }
+                .zIndex(5)
+            }
+
             if model.rideMode {
                 RideModeView()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -37,5 +49,6 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.35), value: model.phase)
         .animation(.easeInOut(duration: 0.35), value: model.rideMode)
+        .sheet(isPresented: $showSettings) { SettingsSheet() }
     }
 }

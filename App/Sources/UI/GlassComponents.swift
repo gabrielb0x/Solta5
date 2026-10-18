@@ -141,6 +141,42 @@ struct ControlTile: View {
     }
 }
 
+/// Floating Liquid Glass navbar pinned to the bottom. Holds the app's top-level
+/// destinations; the gear lives here instead of as a loose button in the header.
+struct GlassNavBar: View {
+    enum Tab { case scooter, settings }
+    var current: Tab = .scooter
+    var onSelect: (Tab) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            item(.scooter, icon: "scooter", label: "Scooter")
+            item(.settings, icon: "gearshape", label: "Settings")
+        }
+        .padding(6)
+        .glassCard(cornerRadius: 30)
+        .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
+    }
+
+    private func item(_ tab: Tab, icon: String, label: String) -> some View {
+        let active = tab == current
+        return Button { onSelect(tab) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: icon).font(.body.weight(.semibold))
+                Text(label).font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(active ? Color.black : Theme.ink)
+            .padding(.vertical, 10).padding(.horizontal, 18)
+            .background {
+                if active { Capsule().fill(Color.white) }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .animation(.easeInOut(duration: 0.2), value: active)
+    }
+}
+
 /// A captcha / QR image on a white card.
 struct WhiteImageCard: View {
     let data: Data

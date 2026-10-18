@@ -7,7 +7,6 @@ struct DashboardView: View {
     @State private var confirmLock: Bool?
     @State private var pinForUnlock = false
     @State private var showEvents = false
-    @State private var showSettings = false
 
     private func p(_ key: String) -> FormattedProperty? { model.properties[key] }
     private func num(_ key: String) -> Double? { model.properties[key]?.num }
@@ -29,6 +28,7 @@ struct DashboardView: View {
                 eventsCard
             }
             .padding(16)
+            .padding(.bottom, 72) // clear the floating glass navbar
         }
         .safeAreaInset(edge: .top) { topBar }
         .confirmationDialog("Change setting?", isPresented: Binding(get: { confirmKey != nil }, set: { if !$0 { confirmKey = nil } })) {
@@ -51,7 +51,6 @@ struct DashboardView: View {
                 return false
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsSheet() }
     }
 
     // MARK: - Top bar
@@ -68,7 +67,6 @@ struct DashboardView: View {
             Spacer()
             Button { model.setRideMode(true) } label: { Image(systemName: "gauge.with.dots.needle.67percent") }
             Menu {
-                Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 Toggle(isOn: $model.writeEnabled) { Label("Edit all settings", systemImage: "slider.horizontal.3") }
                 Button(role: .destructive) { model.disconnect() } label: { Label("Disconnect", systemImage: "xmark.circle") }
             } label: { Image(systemName: "ellipsis.circle") }

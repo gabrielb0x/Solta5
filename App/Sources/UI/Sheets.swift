@@ -32,6 +32,48 @@ struct PinEntrySheet: View {
     }
 }
 
+/// Prompts for the Mi Home sharing PIN when a cloud key is PIN-protected,
+/// then retries fetching the key with it.
+struct SharingPinSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let device: XiaomiCloud.CloudDevice
+    @State private var pin = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Theme.ink)
+                Text("“\(device.name)” is shared with a PIN. Enter the Mi Home sharing PIN to fetch its key.")
+                    .font(.footnote).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
+                SecureField("Sharing PIN", text: $pin)
+                    .keyboardType(.numberPad).multilineTextAlignment(.center)
+                    .monoField()
+                if let err = model.errorText { Text(err).font(.footnote).foregroundStyle(Theme.bad).multilineTextAlignment(.center) }
+                Button {
+                    Task {
+                        await model.selectCloudDevice(device, pincode: pin)
+                        if model.pinRequiredDevice == nil { dismiss() } else { pin = "" }
+                    }
+                } label: {
+                    HStack {
+                        if model.cloudBusy { ProgressView().tint(.black) }
+                        Label("Unlock key", systemImage: "key.fill")
+                    }.frame(maxWidth: .infinity)
+                }
+                .glassButton(prominent: true).disabled(pin.isEmpty || model.cloudBusy)
+                Spacer()
+            }
+            .padding(20)
+            .background(Theme.background)
+            .navigationTitle("Sharing PIN").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        .presentationDetents([.medium])
+        .presentationBackground(.black)
+    }
+}
+
 struct SettingsSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss

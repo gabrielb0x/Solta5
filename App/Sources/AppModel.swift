@@ -83,6 +83,8 @@ final class AppModel: ObservableObject {
     @Published var pendingLtmkHex: String?
     @Published var pendingDeviceName: String?
     @Published private(set) var pendingMac: String?
+    /// Set when a cloud device needs the Mi Home sharing PIN; drives the PIN prompt.
+    @Published var pinRequiredDevice: XiaomiCloud.CloudDevice?
     private var pendingDid: String?
 
     private var spec: SpecClient?
@@ -316,11 +318,16 @@ final class AppModel: ObservableObject {
             pendingDeviceName = device.name
             pendingDid = device.did
             pendingMac = device.mac.flatMap { MiBeacon.normalizeMac($0) }
+            pinRequiredDevice = nil
             addEvent("Loaded key for \(device.name)")
             autoConnectSuppressed = false
             considerAutoConnect()
         } catch XiaomiCloud.CloudError.pinRequired {
-            errorText = "This key is PIN-protected — enter the Mi Home sharing PIN."
+            // Ask for the Mi Home sharing PIN, then retry with it.
+            if pincode != nil {
+                errorText = "That sharing PIN didn't work — check it in Mi Home and try again."
+            }
+            pinRequiredDevice = device
         } catch {
             errorText = describe(error)
         }
