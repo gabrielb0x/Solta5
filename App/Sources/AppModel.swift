@@ -348,9 +348,9 @@ final class AppModel: ObservableObject {
                 if case .int(let n) = d { unitMult = Catalog.unitMultiplier(Double(n)) }
             }
             var fmt = Catalog.format(siid: siid, piid: piid, tcode: obj.tcode, value: obj.value ?? [], unitMult: unitMult)
-            if let st = obj.status, st != 0 {
+            if obj.status != 0 {
                 fmt = FormattedProperty(key: fmt.key, siid: fmt.siid, piid: fmt.piid, name: fmt.name, label: fmt.label,
-                                        type: fmt.type, secret: fmt.secret, text: fmt.text + " [status=\(st)]",
+                                        type: fmt.type, secret: fmt.secret, text: fmt.text + " [status=\(obj.status)]",
                                         num: fmt.num, rides: fmt.rides, groups: fmt.groups)
             }
             properties[key] = fmt
