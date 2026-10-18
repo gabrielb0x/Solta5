@@ -1,0 +1,46 @@
+name: Solta5
+options:
+  bundleIdPrefix: app.solta5
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  minimumXcodeGenVersion: "2.38.0"
+
+packages:
+  Solta5Core:
+    path: Packages/Solta5Core
+
+targets:
+  Solta5:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: App/Sources
+      - path: App/Resources/Assets.xcassets
+    dependencies:
+      - package: Solta5Core
+        product: Solta5Core
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.solta5.app
+        PRODUCT_NAME: Solta5
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: App/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_VERSION: "5.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+schemes:
+  Solta5:
+    build:
+      targets:
+        Solta5: all
+    run:
+      config: Debug
+    archive:
+      config: Release

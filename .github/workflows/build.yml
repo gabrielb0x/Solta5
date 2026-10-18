@@ -1,0 +1,146 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  core-tests:
+    name: Core tests
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Solta5Core tests
+        working-directory: Packages/Solta5Core
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee swift-test.log
+
+      - name: Report failing tests
+        if: failure()
+        working-directory: Packages/Solta5Core
+        run: |
+          grep -E "error:|failed|XCTAssert|Fatal error" swift-test.log \
+            | sed -E 's#^.*/(Sources|Tests)/#\1/#' | sort -u | head -40 \
+            | while IFS= read -r line; do echo "::error::${line}"; done || true
+
+  ios:
+    name: Build iOS app
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen xcbeautify
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild build \
+            -project Solta5.xcodeproj \
+            -scheme Solta5 \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/xcodebuild.log | xcbeautify --renderer github-actions
+
+      - name: Report compiler errors
+        if: failure()
+        run: |
+          grep -E "error:" build/xcodebuild.log | sed -E 's#^.*/(App|Packages)/#\1/#' | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done || true
+
+      - name: Package unsigned IPA
+        run: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/Solta5.app"
+          test -d "$APP"
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          cp -R "$APP" build/Payload/
+          cd build
+          zip -qry Solta5-unsigned.ipa Payload
+          ls -lh Solta5-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Solta5-unsigned-ipa
+          path: build/Solta5-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [core-tests, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Solta5-unsigned-ipa
+          path: dist
+
+      - name: Prepare release notes and IPA
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          python3 - "$version" <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          try:
+              changelog = open("CHANGELOG.md", encoding="utf-8").read()
+          except FileNotFoundError:
+              changelog = ""
+          section = re.search(r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## \[|\Z)", changelog, re.S | re.M)
+          notes = section.group(1).strip() if section else f"Solta5 {version}"
+          notes += "\n\n---\n\nUnsigned IPA for iOS 26 — install it with AltStore, SideStore or Sideloadly."
+          open("release-notes.md", "w", encoding="utf-8").write(notes + "\n")
+          PY
+          mv dist/Solta5-unsigned.ipa "dist/Solta5-${version}.ipa"
+          ls -l dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Solta5 ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: dist/Solta5-*.ipa
+          fail_on_unmatched_files: true
