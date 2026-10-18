@@ -16,6 +16,9 @@ final class XiaomiFlowTests: XCTestCase {
         let other = URL(string: "https://account.xiaomi.com/somewhere?context=abc")!
         XCTAssertEqual(XiaomiCloud.identityListURL(notificationURL: other, contextRaw: "abc"),
                        "https://account.xiaomi.com/identity/list?sid=xiaomiio&context=abc&_locale=en_US")
+        let regional = URL(string: "https://eu.account.xiaomi.com/other?context=abc")!
+        XCTAssertEqual(XiaomiCloud.identityListURL(notificationURL: regional, contextRaw: "abc"),
+                       "https://eu.account.xiaomi.com/identity/list?sid=xiaomiio&context=abc&_locale=en_US")
     }
 
     func testVerificationMethodsFlagFirst() {

@@ -194,7 +194,8 @@ public final class XiaomiCloud {
         for page in ["fe/service/identity/authStart", "identity/authStart"] where s.contains(page) {
             return s.replacingOccurrences(of: page, with: "identity/list")
         }
-        return accountBase + "/identity/list?sid=xiaomiio&context=\(contextRaw)&_locale=en_US"
+        let base = notificationURL.host.map { "https://\($0)" } ?? accountBase
+        return base + "/identity/list?sid=xiaomiio&context=\(contextRaw)&_locale=en_US"
     }
 
     static func parseJSON(_ data: Data) -> [String: Any]? {
@@ -488,6 +489,15 @@ public final class XiaomiCloud {
         let contextRaw: String
         var methods: [TwoFactorMethod]
         var method: TwoFactorMethod
+        /// Identity calls stay on the host that issued the check (account. or a regional eu./… host).
+        var base: String {
+            notificationURL.host.map { "https://\($0)" } ?? XiaomiCloud.accountBase
+        }
+    }
+
+    /// Cookies the identity endpoints key the check on, forwarded whatever domain set them.
+    private func identityCookies() -> [(String, String)] {
+        ["identity_session", "ick"].compactMap { name in cookies.value(name).map { (name, $0) } }
     }
 
     private func startVerification(notificationUrl: String) async throws -> TwoFactorChallenge {
@@ -517,12 +527,12 @@ public final class XiaomiCloud {
         v.method = method
         verification = v
         let endpoint = method == .phone ? "/identity/auth/sendPhoneTicket" : "/identity/auth/sendEmailTicket"
-        let url = XiaomiCloud.accountBase + endpoint
+        let url = v.base + endpoint
             + "?_dc=\(currentMillis())&sid=xiaomiio&context=\(v.contextRaw)&mask=0&_locale=en_US"
         let form: [(String, String)] = [
             ("retry", "0"), ("icode", captcha ?? ""), ("_json", "true"), ("ick", cookies.value("ick") ?? ""),
         ]
-        let r = try await request("POST", url, form: form, followRedirects: false)
+        let r = try await request("POST", url, form: form, cookies: identityCookies(), followRedirects: false)
         let j = r.json
         let code = XiaomiCloud.int(j?["code"])
         if r.status == 200, code == 0 { return .sent(method) }
@@ -542,13 +552,13 @@ public final class XiaomiCloud {
         var location: String?
         for method in order {
             let endpoint = method == .phone ? "/identity/auth/verifyPhone" : "/identity/auth/verifyEmail"
-            let url = XiaomiCloud.accountBase + endpoint
+            let url = v.base + endpoint
                 + "?_flag=\(method.rawValue)&_json=true&sid=xiaomiio&context=\(v.contextRaw)&mask=0&_locale=en_US&_dc=\(currentMillis())"
             let form: [(String, String)] = [
                 ("_flag", "\(method.rawValue)"), ("ticket", code), ("trust", "true"),
                 ("_json", "true"), ("ick", cookies.value("ick") ?? ""),
             ]
-            let r = try await request("POST", url, form: form, followRedirects: false)
+            let r = try await request("POST", url, form: form, cookies: identityCookies(), followRedirects: false)
             if let j = r.json {
                 switch XiaomiCloud.int(j["code"]) {
                 case 0?: location = XiaomiCloud.string(j["location"]) ?? ""
@@ -563,7 +573,7 @@ public final class XiaomiCloud {
             if location != nil { break }
         }
         guard let finish = location else { throw CloudError.rejected(firstError ?? "the code was rejected") }
-        try await finishVerifiedLogin(location: finish, contextRaw: v.contextRaw)
+        try await finishVerifiedLogin(location: finish, verification: v)
     }
 
     static func resultCheckURL(in text: String) -> String? {
@@ -573,9 +583,9 @@ public final class XiaomiCloud {
         return String(tail[..<end])
     }
 
-    private func finishVerifiedLogin(location: String, contextRaw: String) async throws {
+    private func finishVerifiedLogin(location: String, verification v: Verification) async throws {
         let first = location.isEmpty
-            ? XiaomiCloud.accountBase + "/identity/result/check?sid=xiaomiio&context=\(contextRaw)&_locale=en_US"
+            ? v.base + "/identity/result/check?sid=xiaomiio&context=\(v.contextRaw)&_locale=en_US"
             : location
         var r = try await request("GET", first)
         var pragmas = r.pragmas
