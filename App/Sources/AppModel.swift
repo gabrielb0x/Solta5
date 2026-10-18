@@ -20,18 +20,44 @@ struct EventLine: Identifiable, Equatable {
     let message: String
 }
 
+/// Where the Xiaomi identity check (2FA) stands.
+struct VerificationState: Equatable {
+    enum Status: Equatable {
+        case sending
+        case sent
+        case captcha(Data)
+        case failed(String)
+    }
+    var challenge: XiaomiCloud.TwoFactorChallenge
+    var method: XiaomiCloud.TwoFactorMethod
+    var status: Status
+}
+
+struct LoginCaptcha: Equatable {
+    let image: Data
+    let wrongAnswer: Bool
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum Phase: Equatable { case idle, connecting, login, ready, error }
+
+    static let cruiseKey = "2.3"
+    static let tailLightKey = "2.4"
+    static let lockKey = "2.2"
+    /// Safe controls the dashboard exposes directly (no "enable control" switch needed).
+    static let quickControls: Set<String> = [cruiseKey, tailLightKey]
 
     // Cloud
     let cloud = XiaomiCloud()
     @Published var cloudLoggedIn = false
     @Published var cloudBusy = false
     @Published var cloudDevices: [XiaomiCloud.CloudDevice] = []
-    @Published var needs2FA = false
+    @Published var loginCaptcha: LoginCaptcha?
+    @Published var verification: VerificationState?
     @Published var qr: XiaomiCloud.QrLogin?
     @Published var qrImage: Data?
+    @Published var loginLog: [String] = []
 
     // BLE / session
     let ble = BLEManager()
@@ -43,53 +69,89 @@ final class AppModel: ObservableObject {
     @Published var rideMode = false
     @Published var lastUpdate = "—"
     @Published var errorText: String?
+    @Published var notice: String?
+    @Published var busyKeys: Set<String> = []
+    @Published var controlMessage: String?
+
+    // Settings
+    @Published var autoConnect: Bool { didSet { UserDefaults.standard.set(autoConnect, forKey: AppModel.autoConnectKey) } }
+    @Published var autoCruise: Bool { didSet { UserDefaults.standard.set(autoCruise, forKey: AppModel.autoCruiseKey) } }
 
     // Profiles + pending key
     @Published var profiles: [ScooterProfile] = []
     @Published var currentProfile: ScooterProfile?
     @Published var pendingLtmkHex: String?
     @Published var pendingDeviceName: String?
+    @Published private(set) var pendingMac: String?
     private var pendingDid: String?
-    private var pendingMac: String?
 
-    private var transport: Transport?
     private var spec: SpecClient?
     private var pollTask: Task<Void, Never>?
+    private var generation = 0
     private var unitMult = 1.0
     private var eventSeq = 0
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
 
+    private var autoConnectSuppressed = false
+    private var autoConnectAttempts: [UUID: (count: Int, last: Date)] = [:]
+
     private let profilesKey = "solta5.profiles"
     private let sessionKey = "solta5.micloud.session"
     private let pinKey = "solta5.pin.sha256"
+    private static let autoConnectKey = "solta5.autoConnect"
+    private static let autoCruiseKey = "solta5.autoCruise"
 
     private var cancellables = Set<AnyCancellable>()
 
     init() {
+        let defaults = UserDefaults.standard
+        autoConnect = defaults.object(forKey: AppModel.autoConnectKey) as? Bool ?? true
+        autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
         loadProfiles()
         restoreCloudSession()
+        cloud.onLog = { [weak self] line in
+            Task { @MainActor in self?.appendLoginLog(line) }
+        }
         // BLEManager is a nested ObservableObject — forward its changes so views
         // observing AppModel update when scan results / Bluetooth state change.
         ble.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        // @Published emits in willSet, so use the emitted list rather than re-reading it.
+        ble.$discovered
+            .receive(on: RunLoop.main)
+            .sink { [weak self] list in self?.considerAutoConnect(list) }
+            .store(in: &cancellables)
+        ble.linkLost
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.handleLinkLost() }
+            .store(in: &cancellables)
     }
 
     // MARK: - Events / status
 
+    private static let clock: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        return df
+    }()
+
     private func addEvent(_ message: String) {
         eventSeq += 1
-        let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
-        events.append(EventLine(id: eventSeq, time: df.string(from: Date()), message: message))
+        events.append(EventLine(id: eventSeq, time: AppModel.clock.string(from: Date()), message: message))
         if events.count > 300 { events.removeFirst(events.count - 300) }
+    }
+
+    private func appendLoginLog(_ line: String) {
+        loginLog.append("\(AppModel.clock.string(from: Date()))  \(line)")
+        if loginLog.count > 60 { loginLog.removeFirst(loginLog.count - 60) }
     }
 
     private func setStatus(_ phase: Phase, _ message: String) {
         self.phase = phase
         statusMessage = message
-        let df = DateFormatter(); df.dateFormat = "HH:mm:ss"
-        lastUpdate = df.string(from: Date())
+        lastUpdate = AppModel.clock.string(from: Date())
     }
 
     // MARK: - Cloud session persistence
@@ -109,37 +171,86 @@ final class AppModel: ObservableObject {
 
     func logOutCloud() {
         UserDefaults.standard.removeObject(forKey: sessionKey)
+        cloud.logout()
         cloudLoggedIn = false
         cloudDevices = []
+        cancelLogin()
     }
 
     // MARK: - Cloud login
 
-    func loginPassword(username: String, password: String) async {
-        cloudBusy = true; errorText = nil; needs2FA = false
+    private func describe(_ error: Error) -> String {
+        if let e = error as? XiaomiCloud.CloudError { return e.description.prefix(1).uppercased() + e.description.dropFirst() }
+        if let e = error as? URLError {
+            switch e.code {
+            case .notConnectedToInternet, .networkConnectionLost: return "No internet connection."
+            case .timedOut: return "Xiaomi did not answer in time — try again."
+            default: return e.localizedDescription
+            }
+        }
+        return "\(error)"
+    }
+
+    /// Password sign-in. Pass `captcha` when answering the captcha Xiaomi asked for.
+    func loginPassword(username: String, password: String, captcha: String? = nil) async {
+        cloudBusy = true; errorText = nil
+        if captcha == nil { loginLog = [] }
         defer { cloudBusy = false }
         do {
-            try await cloud.loginPassword(username: username, password: password)
-            cloudLoggedIn = cloud.isLoggedIn
-            persistCloudSession()
-        } catch XiaomiCloud.CloudError.twoFactorRequired {
-            needs2FA = true
+            let result = try await cloud.loginPassword(username: username.trimmingCharacters(in: .whitespaces),
+                                                       password: password, captcha: captcha)
+            switch result {
+            case .loggedIn:
+                await finishCloudLogin()
+            case .captcha(let image, let wrong):
+                loginCaptcha = LoginCaptcha(image: image, wrongAnswer: wrong)
+            case .verificationRequired(let challenge):
+                loginCaptcha = nil
+                let method = challenge.methods.first ?? .phone
+                verification = VerificationState(challenge: challenge, method: method, status: .sending)
+                await sendVerificationCode(method: method)
+            }
         } catch {
-            errorText = "\(error)"
+            errorText = describe(error)
         }
     }
 
-    func submit2FA(code: String) async {
+    /// Ask Xiaomi to (re)send the identity-check code by SMS or email.
+    func sendVerificationCode(method: XiaomiCloud.TwoFactorMethod, captcha: String? = nil) async {
+        guard var v = verification else { return }
+        v.method = method
+        v.status = .sending
+        verification = v
+        errorText = nil
+        do {
+            switch try await cloud.sendVerificationCode(method: method, captcha: captcha) {
+            case .sent: v.status = .sent
+            case .captcha(let image): v.status = .captcha(image)
+            case .failed(let message): v.status = .failed(message)
+            }
+        } catch {
+            v.status = .failed(describe(error))
+        }
+        if verification != nil { verification = v }
+    }
+
+    func verifyCode(_ code: String) async {
         cloudBusy = true; errorText = nil
         defer { cloudBusy = false }
         do {
-            try await cloud.submitEmail2FA(code: code)
-            cloudLoggedIn = cloud.isLoggedIn
-            needs2FA = false
-            persistCloudSession()
+            try await cloud.verifyCode(code)
+            await finishCloudLogin()
         } catch {
-            errorText = "\(error)"
+            errorText = describe(error)
         }
+    }
+
+    func cancelLogin() {
+        verification = nil
+        loginCaptcha = nil
+        qr = nil
+        qrImage = nil
+        errorText = nil
     }
 
     func startQR() async {
@@ -150,7 +261,7 @@ final class AppModel: ObservableObject {
             qr = q
             qrImage = try? await cloud.qrImageData(q.imageURL)
         } catch {
-            errorText = "\(error)"
+            errorText = describe(error)
         }
     }
 
@@ -158,24 +269,40 @@ final class AppModel: ObservableObject {
         guard let q = qr else { return }
         do {
             try await cloud.qrWaitForScan(q)
-            cloudLoggedIn = cloud.isLoggedIn
-            qr = nil; qrImage = nil
-            persistCloudSession()
+            await finishCloudLogin()
+        } catch is CancellationError {
+            // sheet closed or a new QR was requested
         } catch {
-            errorText = "\(error)"
+            if qr == q { errorText = describe(error); qr = nil }
         }
+    }
+
+    private func finishCloudLogin() async {
+        persistCloudSession()
+        verification = nil
+        loginCaptcha = nil
+        qr = nil
+        qrImage = nil
+        cloudLoggedIn = cloud.isLoggedIn
+        addEvent("Signed in to Xiaomi")
+        await loadDevices(autoPick: true)
     }
 
     // MARK: - Cloud devices + LTMK
 
-    func loadDevices() async {
+    func loadDevices(autoPick: Bool = false) async {
         cloudBusy = true; errorText = nil
-        defer { cloudBusy = false }
         do {
             cloudDevices = try await cloud.listDevices()
-            if cloudDevices.isEmpty { errorText = "No devices found on this account." }
+            if cloudDevices.isEmpty { errorText = "No devices found on this Xiaomi account." }
         } catch {
-            errorText = "\(error)"
+            errorText = describe(error)
+        }
+        cloudBusy = false
+        // One scooter on the account: fetch its key straight away.
+        let scooters = cloudDevices.filter { $0.isScooter }
+        if autoPick, scooters.count == 1, pendingLtmkHex == nil {
+            await selectCloudDevice(scooters[0])
         }
     }
 
@@ -188,17 +315,19 @@ final class AppModel: ObservableObject {
             pendingLtmkHex = Bytes.hex(ltmk)
             pendingDeviceName = device.name
             pendingDid = device.did
-            pendingMac = device.mac
-            addEvent("Loaded key for \(device.name) — now pick it over Bluetooth")
+            pendingMac = device.mac.flatMap { MiBeacon.normalizeMac($0) }
+            addEvent("Loaded key for \(device.name)")
+            autoConnectSuppressed = false
+            considerAutoConnect()
         } catch XiaomiCloud.CloudError.pinRequired {
             errorText = "This key is PIN-protected — enter the Mi Home sharing PIN."
         } catch {
-            errorText = "\(error)"
+            errorText = describe(error)
         }
     }
 
     func setManualLtmk(hex: String, name: String) {
-        pendingLtmkHex = hex.lowercased()
+        pendingLtmkHex = hex.lowercased().filter { $0.isHexDigit }
         pendingDeviceName = name
         pendingDid = nil; pendingMac = nil
     }
@@ -218,7 +347,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func profile(for id: UUID) -> ScooterProfile? { profiles.first(where: { $0.id == id.uuidString }) }
+    /// Saved profile for a nearby device: same peripheral id, or same MAC from its MiBeacon.
+    func profile(for device: DiscoveredScooter) -> ScooterProfile? {
+        if let p = profiles.first(where: { $0.id == device.id.uuidString }) { return p }
+        guard let mac = device.mac else { return nil }
+        return profiles.first(where: { $0.mac.flatMap { MiBeacon.normalizeMac($0) } == mac })
+    }
+
+    /// The nearby device the pending cloud key belongs to (matched by MAC).
+    func isPendingKeyTarget(_ device: DiscoveredScooter) -> Bool {
+        guard pendingLtmkHex != nil, let mac = pendingMac else { return false }
+        return device.mac == mac
+    }
 
     func deleteProfile(_ profile: ScooterProfile) {
         profiles.removeAll { $0.id == profile.id }
@@ -230,119 +370,220 @@ final class AppModel: ObservableObject {
         if let idx = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[idx].name = name
             saveProfiles()
+            if currentProfile?.id == profile.id { currentProfile = profiles[idx] }
         }
     }
 
     // MARK: - Connect
 
+    /// The user tapped a nearby device.
+    func connect(to device: DiscoveredScooter) async {
+        autoConnectSuppressed = false
+        if let p = profile(for: device) {
+            await connect(profile: p, device: device)
+        } else if pendingLtmkHex != nil {
+            await connectNew(device: device)
+        } else {
+            errorText = "Sign in to your Xiaomi account (or enter the key manually) so Solta5 can log in to this scooter."
+        }
+    }
+
     /// Bind a scanned peripheral to the pending LTMK (new profile) then connect.
-    func connectNew(peripheralId: UUID) async {
+    private func connectNew(device: DiscoveredScooter) async {
         guard let hex = pendingLtmkHex, Bytes.fromHex(hex)?.count == 32 else {
-            errorText = "Load a scooter key from your Xiaomi account first (or enter one manually)."
+            errorText = "The scooter key is missing or invalid — load it from your account again."
             return
         }
-        let profile = ScooterProfile(id: peripheralId.uuidString,
+        let profile = ScooterProfile(id: device.id.uuidString,
                                      name: pendingDeviceName ?? "My scooter",
-                                     ltmkHex: hex, mac: pendingMac, did: pendingDid)
-        if let idx = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[idx] = profile } else { profiles.append(profile) }
-        saveProfiles()
-        await connect(profile: profile, peripheralId: peripheralId)
+                                     ltmkHex: hex, mac: pendingMac ?? device.mac, did: pendingDid)
+        await connect(profile: profile, device: device)
     }
 
-    func connectSaved(_ profile: ScooterProfile, peripheralId: UUID) async {
-        await connect(profile: profile, peripheralId: peripheralId)
-    }
-
-    private func connect(profile: ScooterProfile, peripheralId: UUID) async {
+    private func connect(profile: ScooterProfile, device: DiscoveredScooter) async {
+        guard phase != .connecting && phase != .login && phase != .ready else { return }
         guard let ltmk = Bytes.fromHex(profile.ltmkHex), ltmk.count == 32 else {
-            errorText = "Invalid LTMK for this profile."; return
+            errorText = "Invalid key for this scooter."; return
         }
+        var profile = profile
+        profile.id = device.id.uuidString             // the peripheral id can change (new phone, reset)
+        if profile.mac == nil { profile.mac = device.mac }
         currentProfile = profile
         properties = [:]
-        setStatus(.connecting, "Connecting…")
+        errorText = nil
+        notice = nil
+        controlMessage = nil
+        setStatus(.connecting, "Connecting to \(profile.name)…")
         do {
-            try await ble.connectAndPrepare(id: peripheralId)
+            try await ble.connectAndPrepare(id: device.id)
             let t = Transport(link: ble)
-            transport = t
-            setStatus(.login, "Key exchange (ECDH + AES-CCM)…")
+            setStatus(.login, "Secure login…")
             let sk = try await LoginFlow.login(t, ltmk32: ltmk)
-            spec = SpecClient(transport: t, sessionKey: sk)
-            setStatus(.ready, "LOGIN OK")
-            addEvent("LOGIN OK")
-            startPolling()
+            let client = SpecClient(transport: t, sessionKey: sk)
+            spec = client
+            // Save the profile only once the key is proven by a successful login.
+            if let idx = profiles.firstIndex(where: { $0.id == profile.id || ($0.mac != nil && $0.mac == profile.mac) }) {
+                profiles[idx] = profile
+            } else {
+                profiles.append(profile)
+            }
+            saveProfiles()
+            if pendingLtmkHex == profile.ltmkHex { pendingLtmkHex = nil; pendingDeviceName = nil; pendingMac = nil; pendingDid = nil }
+            autoConnectAttempts[device.id] = nil
+            setStatus(.ready, "Connected")
+            addEvent("Connected to \(profile.name)")
+            startPolling(client)
         } catch {
-            setStatus(.error, "\(error)")
-            addEvent("Error: \(error)")
+            ble.disconnect()
+            spec = nil
+            let message: String
+            if let loginError = error as? LoginFlow.LoginError, case .rejected = loginError {
+                message = "The scooter refused the key. Load it again from your Xiaomi account."
+            } else {
+                message = "\(error)".prefix(1).uppercased() + "\(error)".dropFirst()
+            }
+            setStatus(.error, message)
+            errorText = message
+            addEvent("Connect failed: \(error)")
+            ble.startScan()
+            scheduleAutoConnectRetry()
         }
     }
 
     func disconnect() {
+        autoConnectSuppressed = true      // don't jump straight back in after a manual disconnect
+        tearDownSession()
+        ble.disconnect()
+        setStatus(.idle, "")
+        ble.startScan()
+    }
+
+    private func tearDownSession() {
+        generation += 1
         pollTask?.cancel()
         pollTask = nil
-        ble.disconnect()
-        transport = nil
         spec = nil
+        pendingSets.removeAll()
+        busyKeys.removeAll()
         setRideMode(false)
+    }
+
+    /// The scooter dropped the link (switched off, out of range, Bluetooth off).
+    private func handleLinkLost() {
+        guard phase == .ready else { return }
+        tearDownSession()
         setStatus(.idle, "")
+        notice = "Connection to \(currentProfile?.name ?? "the scooter") lost — reconnecting when it's back in range."
+        addEvent("Connection lost")
+        ble.startScan()
+    }
+
+    // MARK: - Auto-connect
+
+    private func considerAutoConnect(_ list: [DiscoveredScooter]? = nil) {
+        guard autoConnect, !autoConnectSuppressed, phase == .idle || phase == .error else { return }
+        let now = Date()
+        for device in list ?? ble.discovered {
+            let attempts = autoConnectAttempts[device.id]
+            if let a = attempts, a.count >= 3 || now.timeIntervalSince(a.last) < 15 { continue }
+            let target: ScooterProfile?
+            if let p = profile(for: device) {
+                target = p
+            } else if isPendingKeyTarget(device) {
+                target = nil
+            } else {
+                continue
+            }
+            autoConnectAttempts[device.id] = ((attempts?.count ?? 0) + 1, now)
+            Task {
+                if let p = target { await connect(profile: p, device: device) } else { await connectNew(device: device) }
+            }
+            return
+        }
+    }
+
+    private func scheduleAutoConnectRetry() {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 16_000_000_000)
+            self?.considerAutoConnect()
+        }
     }
 
     // MARK: - Polling
 
-    private func startPolling() {
+    private func startPolling(_ client: SpecClient) {
         pollTask?.cancel()
-        pollTask = Task { [weak self] in await self?.pollLoop() }
+        generation += 1
+        let gen = generation
+        pollTask = Task { [weak self] in await self?.pollLoop(client, gen) }
     }
 
-    private func pollLoop() async {
-        guard let spec = spec else { return }
+    private func alive(_ gen: Int) -> Bool { !Task.isCancelled && gen == generation }
+
+    private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
         // units first so distances/speeds convert correctly
-        await readOne(3, 5)
-        for (s, p) in Catalog.logSet {
-            if Task.isCancelled { return }
-            await readOne(s, p)
-            await sleep(350)
+        await readOne(spec, 3, 5)
+        if autoCruise && alive(gen) { await applyAutoCruise(spec) }
+        let first = Catalog.dynamicSet.filter { !($0.0 == 3 && $0.1 == 5) }
+        for (s, p) in first {
+            guard alive(gen) else { return }
+            await applyPendingSets(spec)
+            await readOne(spec, s, p)
+            await sleep(250)
         }
-        let dynamicNoUnit = Catalog.dynamicSet.filter { !($0.0 == 3 && $0.1 == 5) }
-        var lastStatic = Date.distantPast
-        setStatus(.ready, "Polling live properties ~every 3s; slow set ~60s")
-        while !Task.isCancelled {
-            for (s, p) in dynamicNoUnit {
-                if Task.isCancelled { return }
-                await applyPendingSets()
-                await readOne(s, p)
-                await sleep(350)
+        for (s, p) in Catalog.logSet + Catalog.staticSet {
+            guard alive(gen) else { return }
+            await applyPendingSets(spec)
+            await readOne(spec, s, p)
+            await sleep(300)
+        }
+        var lastStatic = Date()
+        statusMessage = "Live"
+        while alive(gen) {
+            for (s, p) in first {
+                guard alive(gen) else { return }
+                await applyPendingSets(spec)
+                await readOne(spec, s, p)
+                await sleep(300)
             }
             if Date().timeIntervalSince(lastStatic) >= 60 {
                 for (s, p) in Catalog.staticSet {
-                    if Task.isCancelled { return }
-                    await applyPendingSets()
-                    await readOne(s, p)
-                    await sleep(350)
+                    guard alive(gen) else { return }
+                    await applyPendingSets(spec)
+                    await readOne(spec, s, p)
+                    await sleep(300)
                 }
                 lastStatic = Date()
             }
             let idleUntil = Date().addingTimeInterval(1.0)
             while Date() < idleUntil {
-                if Task.isCancelled { return }
-                if !pendingSets.isEmpty { await applyPendingSets(); break }
-                await sleep(150)
+                guard alive(gen) else { return }
+                if !pendingSets.isEmpty { await applyPendingSets(spec); break }
+                await sleep(100)
             }
         }
-        _ = spec
+    }
+
+    /// "Turn cruise control on when connected" setting.
+    private func applyAutoCruise(_ spec: SpecClient) async {
+        guard let cur = await readOne(spec, 2, 3), let n = cur.num else {
+            addEvent("Auto cruise: could not read the cruise state")
+            return
+        }
+        if n != 0 {
+            addEvent("Cruise control already on")
+            return
+        }
+        addEvent("Auto cruise: turning cruise control on")
+        await performSet(spec, key: AppModel.cruiseKey, typeCode: 0, value: 1)
     }
 
     @discardableResult
-    private func readOne(_ siid: Int, _ piid: Int) async -> FormattedProperty? {
-        guard let spec = spec else { return nil }
+    private func readOne(_ spec: SpecClient, _ siid: Int, _ piid: Int) async -> FormattedProperty? {
         let key = "\(siid).\(piid)"
         do {
-            guard let obj = try await spec.get(siid: siid, piid: piid) else {
-                properties[key] = FormattedProperty(key: key, siid: siid, piid: piid,
-                                                    name: Catalog.names[key] ?? "?", label: Catalog.labels[key] ?? key,
-                                                    type: "?", secret: false, text: "no response", num: nil, rides: nil,
-                                                    groups: Catalog.propGroups[key] ?? [])
-                return nil
-            }
+            guard let obj = try await spec.get(siid: siid, piid: piid) else { return nil }
+            guard spec === self.spec else { return nil }
             if key == "3.5", obj.status == 0 {
                 let d = Spec.decodeValue(tcode: obj.tcode, obj.value)
                 if case .int(let n) = d { unitMult = Catalog.unitMultiplier(Double(n)) }
@@ -350,19 +591,36 @@ final class AppModel: ObservableObject {
             var fmt = Catalog.format(siid: siid, piid: piid, tcode: obj.tcode, value: obj.value ?? [], unitMult: unitMult)
             if obj.status != 0 {
                 fmt = FormattedProperty(key: fmt.key, siid: fmt.siid, piid: fmt.piid, name: fmt.name, label: fmt.label,
-                                        type: fmt.type, secret: fmt.secret, text: fmt.text + " [status=\(obj.status)]",
-                                        num: fmt.num, rides: fmt.rides, groups: fmt.groups)
+                                        type: fmt.type, secret: fmt.secret, text: "unavailable",
+                                        num: nil, rides: fmt.rides, groups: fmt.groups)
             }
-            properties[key] = fmt
-            lastUpdate = { let df = DateFormatter(); df.dateFormat = "HH:mm:ss"; return df.string(from: Date()) }()
+            if properties[key] != fmt { properties[key] = fmt }
+            lastUpdate = AppModel.clock.string(from: Date())
             return fmt
         } catch {
-            addEvent("read \(key) error: \(error)")
             return nil
         }
     }
 
     // MARK: - SET (control)
+
+    var cruiseOn: Bool? { properties[AppModel.cruiseKey]?.num.map { $0 != 0 } }
+
+    func isOn(_ key: String) -> Bool? { properties[key]?.num.map { $0 != 0 } }
+
+    /// Directly switch a safe quick control (cruise, tail light) — no "enable control" needed.
+    func setQuick(_ key: String, on: Bool) {
+        guard phase == .ready, AppModel.quickControls.contains(key), let w = Catalog.writable[key] else { return }
+        enqueue(key: key, typeCode: w.type, value: on ? 1 : 0)
+    }
+
+    func setCruise(_ on: Bool) { setQuick(AppModel.cruiseKey, on: on) }
+
+    /// Lock / unlock. The UI asks for confirmation (and the PIN to unlock) before calling this.
+    func setLocked(_ locked: Bool) {
+        guard phase == .ready, let w = Catalog.writable[AppModel.lockKey] else { return }
+        enqueue(key: AppModel.lockKey, typeCode: w.type, value: locked ? 1 : 0)
+    }
 
     func enqueueToggle(key: String) {
         guard writeEnabled, let w = Catalog.writable[key] else { return }
@@ -373,34 +631,47 @@ final class AppModel: ObservableObject {
             let idx = values.firstIndex(of: cur) ?? -1
             next = values[(idx + 1) % values.count]
         } else {
-            let cur = (p?.text == "on") ? 1 : 0
-            next = cur == 0 ? 1 : 0
+            next = (p?.num ?? 0) == 0 ? 1 : 0
         }
-        pendingSets.append((key: key, typeCode: w.type, value: next))
-        addEvent("queued \(Catalog.labels[key] ?? key) = \(next)")
+        enqueue(key: key, typeCode: w.type, value: next)
     }
 
-    private func applyPendingSets() async {
-        guard let spec = spec else { return }
-        while !pendingSets.isEmpty {
+    private func enqueue(key: String, typeCode: Int, value: Int) {
+        pendingSets.removeAll { $0.key == key }       // the latest tap wins
+        pendingSets.append((key: key, typeCode: typeCode, value: value))
+        busyKeys.insert(key)
+        controlMessage = nil
+    }
+
+    private func applyPendingSets(_ spec: SpecClient) async {
+        while !pendingSets.isEmpty, spec === self.spec {
             let item = pendingSets.removeFirst()
-            let parts = item.key.split(separator: ".").compactMap { Int($0) }
-            guard parts.count == 2 else { continue }
-            let valBytes: [UInt8] = item.typeCode == 0 ? [item.value != 0 ? 1 : 0] : [UInt8(item.value & 0xff)]
-            let label = Catalog.labels[item.key] ?? item.key
-            addEvent("SET \(label) = \(item.value) — sending")
-            do {
-                let res = try await spec.set(siid: parts[0], piid: parts[1], typeCode: item.typeCode, value: valBytes)
-                if res.ok {
-                    addEvent("SET \(label) → \(item.value): accepted")
-                    await sleep(300)
-                    await readOne(parts[0], parts[1])
-                } else {
-                    addEvent("SET \(label) → \(item.value): REJECTED (status=\(res.status.map(String.init) ?? "?"))")
-                }
-            } catch {
-                addEvent("SET \(label): error \(error)")
+            await performSet(spec, key: item.key, typeCode: item.typeCode, value: item.value)
+        }
+    }
+
+    private func performSet(_ spec: SpecClient, key: String, typeCode: Int, value: Int) async {
+        let parts = key.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 2 else { return }
+        busyKeys.insert(key)
+        defer { if !pendingSets.contains(where: { $0.key == key }) { busyKeys.remove(key) } }
+        let valBytes: [UInt8] = typeCode == 0 ? [value != 0 ? 1 : 0] : [UInt8(value & 0xff)]
+        let label = Catalog.labels[key] ?? key
+        do {
+            let res = try await spec.set(siid: parts[0], piid: parts[1], typeCode: typeCode, value: valBytes)
+            if res.ok {
+                addEvent("\(label) → \(value): accepted")
+                await sleep(250)
+                await readOne(spec, parts[0], parts[1])
+            } else {
+                let why = res.status.map { "status \($0)" } ?? "no answer"
+                addEvent("\(label) → \(value): refused (\(why))")
+                controlMessage = "The scooter refused to change \(label.lowercased()) (\(why))."
+                await readOne(spec, parts[0], parts[1])
             }
+        } catch {
+            addEvent("\(label): error \(error)")
+            controlMessage = "Could not change \(label.lowercased()): \(error)"
         }
     }
 
@@ -416,6 +687,7 @@ final class AppModel: ObservableObject {
     var hasPin: Bool { UserDefaults.standard.string(forKey: pinKey) != nil }
 
     func setPin(_ pin: String?) {
+        objectWillChange.send()
         if let pin = pin, !pin.isEmpty {
             UserDefaults.standard.set(sha256Hex(pin), forKey: pinKey)
         } else {

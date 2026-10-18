@@ -3,12 +3,16 @@ import CoreBluetooth
 import Foundation
 import Solta5Core
 
-/// A discovered FE95 peripheral (CoreBluetooth hides the MAC — like Web Bluetooth,
-/// the stable per-app id is `peripheral.identifier`).
+/// A discovered FE95 peripheral. CoreBluetooth hides the MAC, but the scooter's
+/// MiBeacon advertisement carries it, so we can still tell *which* scooter this is.
 public struct DiscoveredScooter: Identifiable, Equatable {
     public let id: UUID
-    public let name: String
+    public var name: String
     public var rssi: Int
+    public var mac: String?
+    public var productId: UInt16?
+
+    public var isScooter5Pro: Bool { productId == MiBeacon.scooter5ProProductId }
 }
 
 /// CoreBluetooth central that speaks the FE95 channel protocol via `ChannelLink`.
@@ -18,24 +22,32 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     static let fe95 = CBUUID(string: "FE95")
 
     @Published private(set) var poweredOn = false
+    @Published private(set) var unauthorized = false
     @Published private(set) var isScanning = false
     @Published private(set) var discovered: [DiscoveredScooter] = []
 
+    /// Fires on the main queue when the connected scooter drops (not on a user disconnect).
+    let linkLost = PassthroughSubject<UUID, Never>()
+
     private var central: CBCentralManager!
     private let bleQueue = DispatchQueue(label: "solta5.ble")
+    private var wantScan = false
 
     private var peripheralsById: [UUID: CBPeripheral] = [:]
     private var active: CBPeripheral?
     private var chars: [UInt16: CBCharacteristic] = [:]
+    private var pendingNotify = Set<UInt16>()
 
     // rx queue (single consumer: the transport loop)
     private var rxItems: [(UInt16, [UInt8])] = []
     private var rxWaiter: (id: Int, cont: CheckedContinuation<(sid: UInt16, bytes: [UInt8])?, Never>)?
     private var nextWaiterId = 0
     private var readConts: [UInt16: CheckedContinuation<[UInt8], Error>] = [:]
+    private var pendingWrites: [(CBCharacteristic, Data, CheckedContinuation<Void, Error>)] = []
 
     private var connectCont: CheckedContinuation<Void, Error>?
     private var readyCont: CheckedContinuation<Void, Error>?
+    private var opId = 0
 
     override init() {
         super.init()
@@ -47,65 +59,111 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
         case noCharacteristic(UInt16)
         case connectFailed(String)
         case serviceNotFound
+        case timeout(String)
         var description: String {
             switch self {
-            case .notConnected: return "not connected"
+            case .notConnected: return "the scooter is not connected"
             case .noCharacteristic(let s): return "missing characteristic 0x\(String(s, radix: 16))"
             case .connectFailed(let m): return "connect failed: \(m)"
             case .serviceNotFound: return "FE95 service not found"
+            case .timeout(let what): return "\(what) timed out — is the scooter on and close by?"
             }
         }
     }
 
     // MARK: - Scan
 
+    /// Scan for Xiaomi FE95 devices. If Bluetooth is still powering up, scanning starts as soon as it is on.
     func startScan() {
         bleQueue.async {
+            self.wantScan = true
             guard self.central.state == .poweredOn else { return }
+            self.peripheralsById = self.peripheralsById.filter { $0.value.identifier == self.active?.identifier }
             self.publish { self.discovered = []; self.isScanning = true }
-            self.peripheralsById.removeAll()
-            self.central.scanForPeripherals(withServices: [BLEManager.fe95], options: nil)
+            // No service filter: the FE95 UUID may only be in the service data, and we
+            // want that MiBeacon frame (it carries the MAC) anyway.
+            self.central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         }
     }
 
     func stopScan() {
         bleQueue.async {
+            self.wantScan = false
             self.central.stopScan()
             self.publish { self.isScanning = false }
         }
     }
 
-    /// Connect to a discovered peripheral and prepare the FE95 characteristics.
-    func connectAndPrepare(id: UUID) async throws {
+    // MARK: - Connect
+
+    /// Connect to a discovered peripheral and prepare the FE95 characteristics
+    /// (notifications enabled before returning, so the login's first reply is not missed).
+    func connectAndPrepare(id: UUID, timeout: TimeInterval = 15) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             bleQueue.async {
-                guard let p = self.peripheralsById[id] else { cont.resume(throwing: BLEError.connectFailed("unknown peripheral")); return }
+                guard let p = self.peripheralsById[id] ?? self.central.retrievePeripherals(withIdentifiers: [id]).first else {
+                    cont.resume(throwing: BLEError.connectFailed("scooter not found — wake it up and try again"))
+                    return
+                }
+                self.peripheralsById[id] = p
+                self.wantScan = false
                 self.central.stopScan()
                 self.publish { self.isScanning = false }
+                if let old = self.active, old.identifier != id { self.central.cancelPeripheralConnection(old) }
+                self.failPending(BLEError.connectFailed("superseded by a new connection"))
                 self.active = p
                 p.delegate = self
                 self.chars = [:]
+                self.rxItems.removeAll()
                 self.connectCont = cont
+                self.opId += 1
+                let op = self.opId
                 self.central.connect(p, options: nil)
+                self.bleQueue.asyncAfter(deadline: .now() + timeout) {
+                    guard op == self.opId, let c = self.connectCont else { return }
+                    self.connectCont = nil
+                    self.central.cancelPeripheralConnection(p)
+                    c.resume(throwing: BLEError.timeout("Connection"))
+                }
             }
         }
-        // after connect, discover + enable notifications
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             bleQueue.async {
-                guard let p = self.active else { cont.resume(throwing: BLEError.notConnected); return }
+                guard let p = self.active, p.state == .connected else { cont.resume(throwing: BLEError.notConnected); return }
                 self.readyCont = cont
+                self.opId += 1
+                let op = self.opId
                 p.discoverServices([BLEManager.fe95])
+                self.bleQueue.asyncAfter(deadline: .now() + 12) {
+                    guard op == self.opId, let c = self.readyCont else { return }
+                    self.readyCont = nil
+                    c.resume(throwing: BLEError.timeout("Service discovery"))
+                }
             }
         }
     }
 
     func disconnect() {
         bleQueue.async {
-            if let p = self.active { self.central.cancelPeripheralConnection(p) }
-            self.active = nil
+            let p = self.active
+            self.active = nil   // cleared first: the delegate then treats the drop as intentional
+            self.failPending(BLEError.notConnected)
+            if let p = p { self.central.cancelPeripheralConnection(p) }
             self.chars = [:]
             self.rxItems.removeAll()
         }
+    }
+
+    /// Resume every waiter (bleQueue only).
+    private func failPending(_ error: Error) {
+        opId += 1
+        connectCont?.resume(throwing: error); connectCont = nil
+        readyCont?.resume(throwing: error); readyCont = nil
+        for (_, c) in readConts { c.resume(throwing: error) }
+        readConts.removeAll()
+        for (_, _, c) in pendingWrites { c.resume(throwing: error) }
+        pendingWrites.removeAll()
+        if let w = rxWaiter { rxWaiter = nil; w.cont.resume(returning: nil) }
     }
 
     // MARK: - ChannelLink
@@ -113,10 +171,18 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     func write(sid: UInt16, data: [UInt8], withResponse: Bool) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             bleQueue.async {
-                guard let p = self.active else { cont.resume(throwing: BLEError.notConnected); return }
+                guard let p = self.active, p.state == .connected else { cont.resume(throwing: BLEError.notConnected); return }
                 guard let ch = self.chars[sid] else { cont.resume(throwing: BLEError.noCharacteristic(sid)); return }
-                p.writeValue(Data(data), for: ch, type: withResponse ? .withResponse : .withoutResponse)
-                // Fire-and-forward (matches the JS transport): writes are serialized on bleQueue.
+                // Use what the characteristic supports; iOS silently drops a mismatched write type.
+                let canWithout = ch.properties.contains(.writeWithoutResponse)
+                let type: CBCharacteristicWriteType = (withResponse && ch.properties.contains(.write)) || !canWithout
+                    ? .withResponse : .withoutResponse
+                if type == .withoutResponse && !p.canSendWriteWithoutResponse {
+                    self.pendingWrites.append((ch, Data(data), cont))   // flushed in peripheralIsReady
+                    return
+                }
+                p.writeValue(Data(data), for: ch, type: type)
+                // Fire-and-forget (matches the JS transport): writes are serialized on bleQueue.
                 cont.resume()
             }
         }
@@ -127,6 +193,7 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
             bleQueue.async {
                 guard let p = self.active else { cont.resume(throwing: BLEError.notConnected); return }
                 guard let ch = self.chars[sid] else { cont.resume(throwing: BLEError.noCharacteristic(sid)); return }
+                self.readConts[sid]?.resume(throwing: BLEError.connectFailed("read superseded"))
                 self.readConts[sid] = cont
                 p.readValue(for: ch)
             }
@@ -137,6 +204,8 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
         await withCheckedContinuation { (cont: CheckedContinuation<(sid: UInt16, bytes: [UInt8])?, Never>) in
             bleQueue.async {
                 if !self.rxItems.isEmpty { cont.resume(returning: self.rxItems.removeFirst()); return }
+                if self.active == nil { cont.resume(returning: nil); return }
+                if let old = self.rxWaiter { self.rxWaiter = nil; old.cont.resume(returning: nil) }
                 let id = self.nextWaiterId
                 self.nextWaiterId += 1
                 self.rxWaiter = (id, cont)
@@ -181,22 +250,54 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
             rxItems.append((sid, bytes))
         }
     }
+
+    private func finishPrepare() {
+        readyCont?.resume()
+        readyCont = nil
+    }
 }
 
 extension BLEManager: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ cm: CBCentralManager) {
         let on = cm.state == .poweredOn
-        publish { self.poweredOn = on }
+        let denied = cm.state == .unauthorized
+        publish { self.poweredOn = on; self.unauthorized = denied }
+        if on && wantScan {
+            publish { self.discovered = []; self.isScanning = true }
+            cm.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        } else if !on {
+            publish { self.isScanning = false }
+            if active != nil {
+                let id = active!.identifier
+                active = nil
+                failPending(BLEError.notConnected)
+                publish { self.linkLost.send(id) }
+            }
+        }
     }
 
     func centralManager(_ cm: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        let uuids = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+        let serviceData = advertisementData[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data]
+        let fe95Data = serviceData?[BLEManager.fe95]
+        guard uuids.contains(BLEManager.fe95) || fe95Data != nil else { return }
+
         peripheralsById[peripheral.identifier] = peripheral
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? "Scooter"
-        let entry = DiscoveredScooter(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
+        let beacon = fe95Data.flatMap { MiBeacon(serviceData: [UInt8]($0)) }
+        let advName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        let rssi = RSSI.intValue == 127 ? -100 : RSSI.intValue
+        let entry = DiscoveredScooter(id: peripheral.identifier,
+                                      name: advName ?? (beacon?.isScooter5Pro == true ? "Xiaomi Scooter 5 Pro" : "Xiaomi device"),
+                                      rssi: rssi, mac: beacon?.mac, productId: beacon?.productId)
         publish {
             if let idx = self.discovered.firstIndex(where: { $0.id == entry.id }) {
-                self.discovered[idx].rssi = entry.rssi
+                var cur = self.discovered[idx]
+                cur.rssi = entry.rssi
+                if advName != nil { cur.name = entry.name }
+                if entry.mac != nil { cur.mac = entry.mac }
+                if entry.productId != nil { cur.productId = entry.productId }
+                if cur != self.discovered[idx] { self.discovered[idx] = cur }
             } else {
                 self.discovered.append(entry)
             }
@@ -204,20 +305,24 @@ extension BLEManager: CBCentralManagerDelegate {
     }
 
     func centralManager(_ cm: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral.identifier == active?.identifier else { return }
         connectCont?.resume()
         connectCont = nil
     }
 
     func centralManager(_ cm: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard peripheral.identifier == active?.identifier else { return }
         connectCont?.resume(throwing: BLEError.connectFailed(error?.localizedDescription ?? "unknown"))
         connectCont = nil
     }
 
     func centralManager(_ cm: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        // wake any pending read/notification waiter so the transport loop unblocks
-        for (_, cont) in readConts { cont.resume(throwing: BLEError.notConnected) }
-        readConts.removeAll()
-        if let w = rxWaiter { rxWaiter = nil; w.cont.resume(returning: nil) }
+        guard peripheral.identifier == active?.identifier else { return }   // intentional disconnects cleared `active`
+        active = nil
+        chars = [:]
+        failPending(BLEError.connectFailed(error?.localizedDescription ?? "disconnected"))
+        let id = peripheral.identifier
+        publish { self.linkLost.send(id) }
     }
 }
 
@@ -232,20 +337,39 @@ extension BLEManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        pendingNotify.removeAll()
         for ch in service.characteristics ?? [] {
             let s = BLEManager.sid(of: ch.uuid)
             chars[s] = ch
             if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
+                pendingNotify.insert(s)
                 peripheral.setNotifyValue(true, for: ch)
             }
         }
-        readyCont?.resume()
-        readyCont = nil
+        if pendingNotify.isEmpty { finishPrepare(); return }
+        // Fallback: don't hang if a characteristic never confirms its CCCD write.
+        let op = opId
+        bleQueue.asyncAfter(deadline: .now() + 3) {
+            if op == self.opId { self.finishPrepare() }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        pendingNotify.remove(BLEManager.sid(of: characteristic.uuid))
+        if pendingNotify.isEmpty { finishPrepare() }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         let s = BLEManager.sid(of: characteristic.uuid)
         let bytes = [UInt8](characteristic.value ?? Data())
         deliver(sid: s, bytes: bytes)
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        while !pendingWrites.isEmpty && peripheral.canSendWriteWithoutResponse {
+            let (ch, data, cont) = pendingWrites.removeFirst()
+            peripheral.writeValue(data, for: ch, type: .withoutResponse)
+            cont.resume()
+        }
     }
 }

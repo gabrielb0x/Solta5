@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.1.0] — 2026-10-18
+
+### Fixed
+- **Xiaomi password sign-in**: the identity check said "we emailed you a code"
+  while Xiaomi sent nothing. The app now asks Xiaomi which method the account
+  uses (`identity/list`: SMS or email), sends the code with the matching
+  endpoint and the session's `ick` cookie, and shows Xiaomi's real answer
+  (sent / captcha needed / refused + reason). You can resend, switch between
+  SMS and email, or open Xiaomi's own verification page as a fallback.
+- Finishing the identity check now completes the sign-in reliably (manual
+  redirect handling, fresh `serviceLogin` once the device is trusted).
+- **Captcha** on password sign-in is now shown and can be answered (it used to
+  stop the login with an error).
+- Mi Cloud API calls send the `MIOT-ENCRYPT-ALGORITHM` headers Xiaomi expects,
+  and plain-JSON error replies are understood.
+- QR sign-in stops polling when the sheet is closed; new "sign in on Xiaomi's
+  site" option for people with only one phone.
+
+### New
+- **Cruise control** card on the dashboard and in ride mode: one tap on/off,
+  live state from the scooter.
+- **Settings › Cruise control › Turn on when connected**: switches cruise
+  control on every time the phone connects to the scooter.
+- **Automatic connection**: the scooter is recognised by its MAC (MiBeacon
+  advertisement), the app connects as soon as it is nearby and reconnects
+  after a drop. Can be turned off in Settings.
+- Quick tail-light and lock tiles; lock asks for confirmation (and the PIN).
+- Sign-in log (no passwords, codes or tokens) to diagnose a failing login.
+
+### Changed
+- **Black & white** design: true-black background, white ink, Liquid Glass
+  panels; colour only for faults, low battery and warnings.
+- Bluetooth: connection/discovery timeouts, notifications enabled before the
+  login starts, write type matched to each characteristic, failed connections
+  are closed cleanly.
+
 ## [1.0.0] — 2026-10-17
 
 First release of the **Solta5** iOS app — a native, full Liquid Glass companion

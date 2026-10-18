@@ -111,14 +111,17 @@ public enum Catalog {
 
     public static let logSet: [(Int, Int)] = [(6, 1), (6, 2), (6, 3), (6, 4), (6, 5)]
 
+    /// Polled every cycle. Cruise (2.3) and lock (2.2) are here because the app
+    /// exposes them as first-class controls and must show their real state.
     public static let dynamicSet: [(Int, Int)] = [
         (3, 5),
         (1, 1), (2, 7), (2, 9), (2, 1), (1, 9), (2, 8),
         (1, 2), (3, 10), (1, 4), (1, 5), (1, 6), (3, 2), (1, 8),
+        (2, 3), (2, 2),
     ]
 
     public static let staticSet: [(Int, Int)] = [
-        (1, 3), (1, 7), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6),
+        (1, 3), (1, 7), (2, 4), (2, 5), (2, 6),
         (2, 10), (2, 12), (2, 13), (2, 14), (2, 15), (2, 16), (2, 17), (2, 18),
         (3, 1), (3, 3), (3, 4), (3, 7), (3, 8), (3, 11), (3, 12),
         (4, 1), (4, 3), (4, 5), (4, 7), (4, 8), (4, 10),
