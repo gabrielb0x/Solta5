@@ -64,6 +64,70 @@ final class SpecPropsTests: XCTestCase {
         XCTAssertTrue(f.text.hasPrefix("hidden"))
     }
 
+    func testFormatSecretHasNoRaw() {
+        let f = Catalog.format(siid: 3, piid: 6, tcode: 10, value: Array("OOBCODE".utf8))
+        XCTAssertNil(f.raw)
+        let g = Catalog.format(siid: 4, piid: 5, tcode: 10, value: Array("2.7.0_0015.0007".utf8))
+        XCTAssertEqual(g.raw, "2.7.0_0015.0007")
+    }
+
+    func testEncodeSetValue() {
+        XCTAssertEqual(Catalog.encode(1, tcode: 0), [1])
+        XCTAssertEqual(Catalog.encode(0, tcode: 0), [0])
+        XCTAssertEqual(Catalog.encode(30, tcode: 1), [30])
+        XCTAssertEqual(Catalog.encode(11, tcode: 1), [0x0b])
+        XCTAssertEqual(Catalog.encode(0x1234, tcode: 3), [0x34, 0x12])
+        XCTAssertEqual(Catalog.encode(-1, tcode: 4), [0xff, 0xff])
+        XCTAssertEqual(Catalog.encode(2, tcode: 5), [2, 0, 0, 0])
+        XCTAssertNil(Catalog.encode(1, tcode: 9))
+        XCTAssertNil(Catalog.encode(1, tcode: 10))
+    }
+
+    func testRidingModes() {
+        XCTAssertEqual(RidingMode.allCases.map { $0.rawValue }, [11, 2, 3])
+        XCTAssertEqual(Catalog.writable["1.1"]?.values, [11, 2, 3])
+        XCTAssertEqual(RidingMode.letter(raw: 11), "P")
+        XCTAssertEqual(RidingMode.letter(raw: 3), "S")
+        XCTAssertEqual(RidingMode.letter(raw: 4), "X")
+        XCTAssertNil(RidingMode.letter(raw: 7))
+        XCTAssertFalse(Catalog.writable["1.1"]?.values?.contains(4) ?? true)
+    }
+
+    func testRideRecordsNumbers() {
+        let recs = Catalog.rideRecords("02400044010601600000000000000000", unitMult: 1.0)
+        XCTAssertEqual(recs.count, 1)
+        XCTAssertEqual(recs[0].minutes, 24.0, accuracy: 0.001)
+        XCTAssertEqual(recs[0].distance, 4.4, accuracy: 0.001)
+        XCTAssertEqual(recs[0].avgSpeed, 10.6, accuracy: 0.001)
+        XCTAssertEqual(recs[0].topSpeed, 16.0, accuracy: 0.001)
+        XCTAssertFalse(recs[0].imperial)
+        XCTAssertEqual(recs[0].dist, "4.4 km")
+        let mi = Catalog.rideRecords("02400044010601600000000000000000", unitMult: 0.6213712)
+        XCTAssertTrue(mi[0].imperial)
+        XCTAssertEqual(mi[0].dist, "2.7 mi")
+    }
+
+    func testBatteryParsers() {
+        let info = Catalog.batteryInfo("000028000100000303e8")
+        XCTAssertEqual(info, BatteryInfo(energyKWh: 0.04, capacityAh: 1, deepDischarges: 0))
+        XCTAssertNil(Catalog.batteryInfo("zz"))
+        let none = Catalog.batteryExtremes("0000000000000000")
+        XCTAssertNil(none?.extremeTemperatureAt)
+        XCTAssertEqual(none?.chargingSeconds, 0)
+        let ext = Catalog.batteryExtremes("190612083000003c")
+        XCTAssertEqual(ext?.extremeTemperatureAt?.year, 2025)
+        XCTAssertEqual(ext?.extremeTemperatureAt?.month, 6)
+        XCTAssertEqual(ext?.extremeTemperatureAt?.day, 18)
+        XCTAssertEqual(ext?.chargingSeconds, 60)
+    }
+
+    func testTireMaintenance() {
+        XCTAssertEqual(Catalog.tireMaintenance("2030030"),
+                       TireMaintenance(reminderOn: false, intervalDays: 30, remainingDays: 30))
+        XCTAssertEqual(Catalog.tireMaintenance("1090012")?.reminderOn, true)
+        XCTAssertNil(Catalog.tireMaintenance("abc"))
+    }
+
     func testSessionNonceDerivation() {
         // encApp counter framing: first two bytes are the LE counter.
         let sk = (0..<64).map { UInt8($0) }

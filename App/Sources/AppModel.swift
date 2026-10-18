@@ -6,12 +6,25 @@ import SwiftUI
 import UIKit
 #endif
 
+/// What the app last knew about a scooter, so it still has something useful to
+/// show (battery, odometer, ride history) while the scooter is off or out of range.
+struct ScooterSnapshot: Codable, Equatable {
+    var battery: Double?
+    var range: Double?
+    var odometer: Double?
+    var imperial = false
+    var firmware: String?
+    var rides: [RideRecord] = []
+    var updated = Date()
+}
+
 struct ScooterProfile: Codable, Identifiable, Equatable {
     var id: String        // peripheral.identifier UUID string
     var name: String
     var ltmkHex: String
     var mac: String?
     var did: String?
+    var snapshot: ScooterSnapshot?
 }
 
 struct EventLine: Identifiable, Equatable {
@@ -38,15 +51,23 @@ struct LoginCaptcha: Equatable {
     let wrongAnswer: Bool
 }
 
+enum AppTab: Hashable {
+    case home, scooter, trips, settings
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     enum Phase: Equatable { case idle, connecting, login, ready, error }
 
+    static let modeKey = "1.1"
+    static let lockKey = "2.2"
     static let cruiseKey = "2.3"
     static let tailLightKey = "2.4"
-    static let lockKey = "2.2"
-    /// Safe controls the dashboard exposes directly (no "enable control" switch needed).
-    static let quickControls: Set<String> = [cruiseKey, tailLightKey]
+    static let speedKey = "2.1"
+    static let movingKey = "2.7"
+
+    // Navigation
+    @Published var tab: AppTab = .home
 
     // Cloud
     let cloud = XiaomiCloud()
@@ -65,13 +86,16 @@ final class AppModel: ObservableObject {
     @Published var statusMessage = ""
     @Published var properties: [String: FormattedProperty] = [:]
     @Published var events: [EventLine] = []
-    @Published var writeEnabled = false
     @Published var rideMode = false
     @Published var lastUpdate = "—"
     @Published var errorText: String?
     @Published var notice: String?
     @Published var busyKeys: Set<String> = []
     @Published var controlMessage: String?
+    /// Values sent to the scooter and not yet confirmed — shown right away so controls feel instant.
+    @Published private(set) var pendingValues: [String: Int] = [:]
+    /// The scooter reports miles (3.5 = 0); distances and speeds are already converted.
+    @Published private(set) var imperial = false
 
     // Settings
     @Published var autoConnect: Bool { didSet { UserDefaults.standard.set(autoConnect, forKey: AppModel.autoConnectKey) } }
@@ -93,6 +117,12 @@ final class AppModel: ObservableObject {
     private var unitMult = 1.0
     private var eventSeq = 0
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
+    /// Spec type each property reported on read — SETs reuse it.
+    private var tcodes: [String: Int] = [:]
+    private var refreshAll = false
+
+    private var snapshotDirty = false
+    private var lastSnapshotSave = Date.distantPast
 
     private var autoConnectSuppressed = false
     private var autoConnectAttempts: [UUID: (count: Int, last: Date)] = [:]
@@ -102,6 +132,15 @@ final class AppModel: ObservableObject {
     private let pinKey = "solta5.pin.sha256"
     private static let autoConnectKey = "solta5.autoConnect"
     private static let autoCruiseKey = "solta5.autoCruise"
+
+    /// Read first after login: everything the home screen shows.
+    private static let priorityKeys: [(Int, Int)] = [
+        (1, 2), (1, 7), (1, 1), (2, 3), (2, 2), (2, 4), (2, 1), (1, 8), (2, 7), (3, 10), (2, 6),
+    ]
+    /// Ride mode loop — speed is read between each of these.
+    private static let rideRotation: [(Int, Int)] = [
+        (1, 2), (1, 7), (1, 9), (2, 8), (2, 3), (2, 2), (1, 1), (1, 8), (2, 7), (1, 6),
+    ]
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -287,6 +326,8 @@ final class AppModel: ObservableObject {
         qrImage = nil
         cloudLoggedIn = cloud.isLoggedIn
         addEvent("Signed in to Xiaomi")
+        // Let the sign-in sheet close first, so a sharing-PIN prompt can be presented.
+        try? await Task.sleep(nanoseconds: 700_000_000)
         await loadDevices(autoPick: true)
     }
 
@@ -303,7 +344,7 @@ final class AppModel: ObservableObject {
         cloudBusy = false
         // One scooter on the account: fetch its key straight away.
         let scooters = cloudDevices.filter { $0.isScooter }
-        if autoPick, scooters.count == 1, pendingLtmkHex == nil {
+        if autoPick, scooters.count == 1, pendingLtmkHex == nil, profiles.isEmpty {
             await selectCloudDevice(scooters[0])
         }
     }
@@ -339,6 +380,19 @@ final class AppModel: ObservableObject {
         pendingDid = nil; pendingMac = nil
     }
 
+    /// The key fetched for `device` is waiting for its scooter.
+    func isPendingKey(for device: XiaomiCloud.CloudDevice) -> Bool {
+        pendingLtmkHex != nil && pendingDid == device.did
+    }
+
+    /// A saved scooter already uses this cloud device.
+    func hasProfile(for device: XiaomiCloud.CloudDevice) -> Bool {
+        let mac = device.mac.flatMap { MiBeacon.normalizeMac($0) }
+        return profiles.contains { p in
+            (p.did != nil && p.did == device.did) || (mac != nil && p.mac.flatMap { MiBeacon.normalizeMac($0) } == mac)
+        }
+    }
+
     // MARK: - Profiles
 
     private func loadProfiles() {
@@ -354,6 +408,9 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The scooter the app is about: the connected one, else the last used, else the first saved.
+    var activeProfile: ScooterProfile? { currentProfile ?? profiles.first }
+
     /// Saved profile for a nearby device: same peripheral id, or same MAC from its MiBeacon.
     func profile(for device: DiscoveredScooter) -> ScooterProfile? {
         if let p = profiles.first(where: { $0.id == device.id.uuidString }) { return p }
@@ -367,18 +424,36 @@ final class AppModel: ObservableObject {
         return device.mac == mac
     }
 
+    /// The saved scooter's advertisement, if it is in range.
+    func nearbyDevice(for profile: ScooterProfile) -> DiscoveredScooter? {
+        ble.discovered.first { self.profile(for: $0)?.id == profile.id }
+    }
+
+    /// Nearby devices: yours first, then other Scooter 5 Pros, then other Xiaomi gear.
+    var nearbySorted: [DiscoveredScooter] {
+        func rank(_ d: DiscoveredScooter) -> Int {
+            if profile(for: d) != nil || isPendingKeyTarget(d) { return 0 }
+            return d.isScooter5Pro ? 1 : 2
+        }
+        return ble.discovered.sorted { a, b in
+            let ra = rank(a), rb = rank(b)
+            return ra != rb ? ra < rb : a.rssi > b.rssi
+        }
+    }
+
     func deleteProfile(_ profile: ScooterProfile) {
+        if currentProfile?.id == profile.id && phase == .ready { disconnect() }
         profiles.removeAll { $0.id == profile.id }
         saveProfiles()
         if currentProfile?.id == profile.id { currentProfile = nil }
     }
 
     func renameProfile(_ profile: ScooterProfile, to name: String) {
-        if let idx = profiles.firstIndex(where: { $0.id == profile.id }) {
-            profiles[idx].name = name
-            saveProfiles()
-            if currentProfile?.id == profile.id { currentProfile = profiles[idx] }
-        }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let idx = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[idx].name = trimmed
+        saveProfiles()
+        if currentProfile?.id == profile.id { currentProfile = profiles[idx] }
     }
 
     // MARK: - Connect
@@ -393,6 +468,17 @@ final class AppModel: ObservableObject {
         } else {
             errorText = "Sign in to your Xiaomi account (or enter the key manually) so Solta5 can log in to this scooter."
         }
+    }
+
+    /// Connect to a saved scooter if it is in range.
+    func connect(profile: ScooterProfile) async {
+        guard let device = nearbyDevice(for: profile) else {
+            errorText = "\(profile.name) isn't in range — switch it on and keep it close."
+            ble.startScan()
+            return
+        }
+        autoConnectSuppressed = false
+        await connect(profile: profile, device: device)
     }
 
     /// Bind a scanned peripheral to the pending LTMK (new profile) then connect.
@@ -417,6 +503,8 @@ final class AppModel: ObservableObject {
         if profile.mac == nil { profile.mac = device.mac }
         currentProfile = profile
         properties = [:]
+        tcodes = [:]
+        pendingValues = [:]
         errorText = nil
         notice = nil
         controlMessage = nil
@@ -430,10 +518,12 @@ final class AppModel: ObservableObject {
             spec = client
             // Save the profile only once the key is proven by a successful login.
             if let idx = profiles.firstIndex(where: { $0.id == profile.id || ($0.mac != nil && $0.mac == profile.mac) }) {
+                profile.snapshot = profile.snapshot ?? profiles[idx].snapshot
                 profiles[idx] = profile
             } else {
                 profiles.append(profile)
             }
+            currentProfile = profile
             saveProfiles()
             if pendingLtmkHex == profile.ltmkHex { pendingLtmkHex = nil; pendingDeviceName = nil; pendingMac = nil; pendingDid = nil }
             autoConnectAttempts[device.id] = nil
@@ -466,11 +556,13 @@ final class AppModel: ObservableObject {
     }
 
     private func tearDownSession() {
+        saveSnapshot(force: true)
         generation += 1
         pollTask?.cancel()
         pollTask = nil
         spec = nil
         pendingSets.removeAll()
+        pendingValues.removeAll()
         busyKeys.removeAll()
         setRideMode(false)
     }
@@ -527,43 +619,75 @@ final class AppModel: ObservableObject {
 
     private func alive(_ gen: Int) -> Bool { !Task.isCancelled && gen == generation }
 
+    private static func unique(_ lists: [(Int, Int)]...) -> [(Int, Int)] {
+        var seen = Set<String>()
+        var out = [(Int, Int)]()
+        for list in lists {
+            for (s, p) in list {
+                if seen.insert("\(s).\(p)").inserted { out.append((s, p)) }
+            }
+        }
+        return out
+    }
+
+    /// Read a list of properties, applying queued SETs between reads.
+    private func readAll(_ spec: SpecClient, _ gen: Int, _ list: [(Int, Int)], gap: Int) async -> Bool {
+        for (s, p) in list {
+            guard alive(gen) else { return false }
+            await applyPendingSets(spec)
+            await readOne(spec, s, p)
+            await sleep(gap)
+        }
+        return alive(gen)
+    }
+
     private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
-        // units first so distances/speeds convert correctly
+        // Units first so distances/speeds convert correctly.
         await readOne(spec, 3, 5)
         if autoCruise && alive(gen) { await applyAutoCruise(spec) }
-        let first = Catalog.dynamicSet.filter { !($0.0 == 3 && $0.1 == 5) }
-        for (s, p) in first {
-            guard alive(gen) else { return }
-            await applyPendingSets(spec)
-            await readOne(spec, s, p)
-            await sleep(250)
-        }
-        for (s, p) in Catalog.logSet + Catalog.staticSet {
-            guard alive(gen) else { return }
-            await applyPendingSets(spec)
-            await readOne(spec, s, p)
-            await sleep(300)
-        }
-        var lastStatic = Date()
+        // First pass: the home screen, then live values, then settings, then the ride log.
+        let firstPass = AppModel.unique(AppModel.priorityKeys, Catalog.dynamicSet, Catalog.staticSet, Catalog.logSet)
+            .filter { !($0.0 == 3 && $0.1 == 5) }
+        guard await readAll(spec, gen, firstPass, gap: 200) else { return }
         statusMessage = "Live"
+        saveSnapshot(force: true)
+
+        let live = Catalog.dynamicSet.filter { !($0.0 == 3 && $0.1 == 5) && !($0.0 == 2 && $0.1 == 1) }
+        var lastStatic = Date()
+        var lastLogs = Date()
+        var step = 0
         while alive(gen) {
-            for (s, p) in first {
+            let riding = rideMode
+            for (s, p) in (riding ? AppModel.rideRotation : live) {
                 guard alive(gen) else { return }
                 await applyPendingSets(spec)
                 await readOne(spec, s, p)
-                await sleep(300)
+                await sleep(riding ? 150 : 250)
+                step += 1
+                // Speed is what changes fastest: every other read while riding, every third otherwise.
+                if riding || step % 3 == 0 {
+                    await readOne(spec, 2, 1)
+                    await sleep(riding ? 150 : 250)
+                }
+                if riding != rideMode { break }
+            }
+            guard alive(gen) else { return }
+            if rideMode { continue }
+            if refreshAll {
+                refreshAll = false
+                lastStatic = .distantPast
+                lastLogs = .distantPast
             }
             if Date().timeIntervalSince(lastStatic) >= 60 {
-                for (s, p) in Catalog.staticSet {
-                    guard alive(gen) else { return }
-                    await applyPendingSets(spec)
-                    await readOne(spec, s, p)
-                    await sleep(300)
-                }
+                guard await readAll(spec, gen, Catalog.staticSet, gap: 300) else { return }
                 lastStatic = Date()
             }
+            if Date().timeIntervalSince(lastLogs) >= 300 {
+                guard await readAll(spec, gen, Catalog.logSet, gap: 300) else { return }
+                lastLogs = Date()
+            }
             let idleUntil = Date().addingTimeInterval(1.0)
-            while Date() < idleUntil {
+            while Date() < idleUntil && !rideMode {
                 guard alive(gen) else { return }
                 if !pendingSets.isEmpty { await applyPendingSets(spec); break }
                 await sleep(100)
@@ -582,7 +706,7 @@ final class AppModel: ObservableObject {
             return
         }
         addEvent("Auto cruise: turning cruise control on")
-        await performSet(spec, key: AppModel.cruiseKey, typeCode: 0, value: 1)
+        await performSet(spec, key: AppModel.cruiseKey, typeCode: tcodes[AppModel.cruiseKey] ?? 0, value: 1)
     }
 
     @discardableResult
@@ -591,9 +715,13 @@ final class AppModel: ObservableObject {
         do {
             guard let obj = try await spec.get(siid: siid, piid: piid) else { return nil }
             guard spec === self.spec else { return nil }
+            if let t = obj.tcode { tcodes[key] = t }
             if key == "3.5", obj.status == 0 {
                 let d = Spec.decodeValue(tcode: obj.tcode, obj.value)
-                if case .int(let n) = d { unitMult = Catalog.unitMultiplier(Double(n)) }
+                if case .int(let n) = d {
+                    unitMult = Catalog.unitMultiplier(Double(n))
+                    if imperial != (unitMult != 1.0) { imperial = unitMult != 1.0 }
+                }
             }
             var fmt = Catalog.format(siid: siid, piid: piid, tcode: obj.tcode, value: obj.value ?? [], unitMult: unitMult)
             if obj.status != 0 {
@@ -601,51 +729,70 @@ final class AppModel: ObservableObject {
                                         type: fmt.type, secret: fmt.secret, text: "unavailable",
                                         num: nil, rides: fmt.rides, groups: fmt.groups)
             }
-            if properties[key] != fmt { properties[key] = fmt }
+            if properties[key] != fmt {
+                properties[key] = fmt
+                if ["1.2", "1.7", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
+            }
             lastUpdate = AppModel.clock.string(from: Date())
+            saveSnapshot()
             return fmt
         } catch {
             return nil
         }
     }
 
-    // MARK: - SET (control)
+    // MARK: - Values (optimistic) + units
 
-    var cruiseOn: Bool? { properties[AppModel.cruiseKey]?.num.map { $0 != 0 } }
+    func num(_ key: String) -> Double? { properties[key]?.num }
 
-    func isOn(_ key: String) -> Bool? { properties[key]?.num.map { $0 != 0 } }
-
-    /// Directly switch a safe quick control (cruise, tail light) — no "enable control" needed.
-    func setQuick(_ key: String, on: Bool) {
-        guard phase == .ready, AppModel.quickControls.contains(key), let w = Catalog.writable[key] else { return }
-        enqueue(key: key, typeCode: w.type, value: on ? 1 : 0)
+    /// The value a control should show: what was just sent, else what the scooter reported.
+    func intValue(_ key: String) -> Int? {
+        if let v = pendingValues[key] { return v }
+        return properties[key]?.num.map { Int($0) }
     }
 
-    func setCruise(_ on: Bool) { setQuick(AppModel.cruiseKey, on: on) }
+    func boolValue(_ key: String) -> Bool? { intValue(key).map { $0 != 0 } }
+
+    /// The scooter answered for this property (some exist only on other models).
+    func isAvailable(_ key: String) -> Bool {
+        guard let p = properties[key] else { return false }
+        return p.text != "unavailable" && p.text != "empty"
+    }
+
+    var cruiseOn: Bool? { boolValue(AppModel.cruiseKey) }
+    var isLocked: Bool? { boolValue(AppModel.lockKey) }
+    var isMoving: Bool { (num(AppModel.movingKey) ?? 0) != 0 }
+    var speedUnit: String { imperial ? "mph" : "km/h" }
+    var distanceUnit: String { imperial ? "mi" : "km" }
+
+    // MARK: - SET (control)
+
+    /// Change a writable setting. The lock goes through `setLocked` (it needs confirmation).
+    func set(_ key: String, to value: Int) {
+        guard phase == .ready, key != AppModel.lockKey, Catalog.isWritable(key), let w = Catalog.writable[key] else { return }
+        if let allowed = w.values, !allowed.contains(value) { return }
+        if key == AppModel.modeKey && isMoving {
+            controlMessage = "Stop the scooter to change the speed mode."
+            return
+        }
+        if intValue(key) == value && !busyKeys.contains(key) { return }
+        enqueue(key: key, typeCode: tcodes[key] ?? w.type, value: value)
+    }
+
+    func setBool(_ key: String, _ on: Bool) { set(key, to: on ? 1 : 0) }
+
+    func setCruise(_ on: Bool) { setBool(AppModel.cruiseKey, on) }
 
     /// Lock / unlock. The UI asks for confirmation (and the PIN to unlock) before calling this.
     func setLocked(_ locked: Bool) {
         guard phase == .ready, let w = Catalog.writable[AppModel.lockKey] else { return }
-        enqueue(key: AppModel.lockKey, typeCode: w.type, value: locked ? 1 : 0)
-    }
-
-    func enqueueToggle(key: String) {
-        guard writeEnabled, let w = Catalog.writable[key] else { return }
-        let p = properties[key]
-        var next: Int
-        if let values = w.values, !values.isEmpty {
-            let cur = p?.num.map { Int($0) } ?? values[0]
-            let idx = values.firstIndex(of: cur) ?? -1
-            next = values[(idx + 1) % values.count]
-        } else {
-            next = (p?.num ?? 0) == 0 ? 1 : 0
-        }
-        enqueue(key: key, typeCode: w.type, value: next)
+        enqueue(key: AppModel.lockKey, typeCode: tcodes[AppModel.lockKey] ?? w.type, value: locked ? 1 : 0)
     }
 
     private func enqueue(key: String, typeCode: Int, value: Int) {
         pendingSets.removeAll { $0.key == key }       // the latest tap wins
         pendingSets.append((key: key, typeCode: typeCode, value: value))
+        pendingValues[key] = value
         busyKeys.insert(key)
         controlMessage = nil
     }
@@ -661,13 +808,22 @@ final class AppModel: ObservableObject {
         let parts = key.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 2 else { return }
         busyKeys.insert(key)
-        defer { if !pendingSets.contains(where: { $0.key == key }) { busyKeys.remove(key) } }
-        let valBytes: [UInt8] = typeCode == 0 ? [value != 0 ? 1 : 0] : [UInt8(value & 0xff)]
+        defer {
+            if !pendingSets.contains(where: { $0.key == key }) {
+                busyKeys.remove(key)
+                pendingValues[key] = nil
+            }
+        }
         let label = Catalog.labels[key] ?? key
+        guard let valBytes = Catalog.encode(value, tcode: typeCode) else {
+            controlMessage = "Solta5 can't change \(label.lowercased()) (unsupported value type)."
+            return
+        }
         do {
             let res = try await spec.set(siid: parts[0], piid: parts[1], typeCode: typeCode, value: valBytes)
             if res.ok {
                 addEvent("\(label) → \(value): accepted")
+                if key == "3.5" { refreshAll = true }
                 await sleep(250)
                 await readOne(spec, parts[0], parts[1])
             } else {
@@ -682,9 +838,40 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Snapshot (offline view of the scooter)
+
+    /// Copy the latest battery / odometer / rides into the saved profile (throttled).
+    private func saveSnapshot(force: Bool = false) {
+        guard snapshotDirty || force, var profile = currentProfile, !properties.isEmpty else { return }
+        guard force || Date().timeIntervalSince(lastSnapshotSave) > 20 else { return }
+        var snap = profile.snapshot ?? ScooterSnapshot()
+        if let v = num("1.2") { snap.battery = v }
+        if let v = num("1.7") { snap.range = v }
+        if let v = num("2.6") { snap.odometer = v }
+        if let v = properties["4.5"]?.raw { snap.firmware = v }
+        let rides = (1...5).flatMap { properties["6.\($0)"]?.rides ?? [] }
+        if !rides.isEmpty { snap.rides = rides }
+        snap.imperial = imperial
+        snap.updated = Date()
+        profile.snapshot = snap
+        currentProfile = profile
+        if let idx = profiles.firstIndex(where: { $0.id == profile.id }) { profiles[idx].snapshot = snap }
+        saveProfiles()
+        snapshotDirty = false
+        lastSnapshotSave = Date()
+    }
+
+    /// Rides from the scooter's memory — live when connected, else the saved copy.
+    var rides: [RideRecord] {
+        let live = (1...5).flatMap { properties["6.\($0)"]?.rides ?? [] }
+        if phase == .ready && properties["6.1"] != nil { return live }
+        return activeProfile?.snapshot?.rides ?? live
+    }
+
     // MARK: - Ride mode + PIN
 
     func setRideMode(_ on: Bool) {
+        guard rideMode != on else { return }
         rideMode = on
         #if canImport(UIKit)
         UIApplication.shared.isIdleTimerDisabled = on

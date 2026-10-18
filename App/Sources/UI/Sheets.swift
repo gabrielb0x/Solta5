@@ -2,12 +2,12 @@ import Solta5Core
 import SwiftUI
 
 struct PinEntrySheet: View {
-    @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let title: String
     let verify: (String) -> Bool
     @State private var pin = ""
     @State private var wrong = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         NavigationStack {
@@ -15,6 +15,7 @@ struct PinEntrySheet: View {
                 Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Theme.ink)
                 SecureField("PIN", text: $pin)
                     .keyboardType(.numberPad).multilineTextAlignment(.center)
+                    .focused($focused)
                     .monoField()
                 if wrong { Text("Wrong PIN.").font(.footnote).foregroundStyle(Theme.bad) }
                 Button {
@@ -27,9 +28,72 @@ struct PinEntrySheet: View {
             .background(Theme.background)
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { focused = true }
         }
         .presentationDetents([.medium])
         .presentationBackground(.black)
+    }
+}
+
+/// Choose the Solta5 unlock PIN: type it, then type it again.
+struct SetPinSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var first = ""
+    @State private var second = ""
+    @State private var confirming = false
+    @State private var mismatch = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Theme.ink)
+                Text(confirming ? "Type the same PIN again."
+                                : "Choose a PIN of 4 digits or more. Solta5 asks for it before unlocking the scooter.")
+                    .font(.footnote).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
+                SecureField("PIN", text: confirming ? $second : $first)
+                    .keyboardType(.numberPad).multilineTextAlignment(.center)
+                    .focused($focused)
+                    .monoField()
+                    .id(confirming)
+                if mismatch {
+                    Text("The two PINs didn't match — try again.").font(.footnote).foregroundStyle(Theme.bad)
+                }
+                Button { next() } label: {
+                    Text(confirming ? "Save PIN" : "Next").frame(maxWidth: .infinity)
+                }
+                .glassButton(prominent: true)
+                .disabled((confirming ? second : first).count < 4)
+                Spacer()
+            }
+            .padding(20)
+            .background(Theme.background)
+            .navigationTitle(model.hasPin ? "Change PIN" : "Set PIN").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { focused = true }
+        }
+        .presentationDetents([.medium])
+        .presentationBackground(.black)
+    }
+
+    private func next() {
+        if !confirming {
+            confirming = true
+            mismatch = false
+            focused = true
+            return
+        }
+        if first == second {
+            model.setPin(first)
+            dismiss()
+        } else {
+            mismatch = true
+            confirming = false
+            first = ""
+            second = ""
+            focused = true
+        }
     }
 }
 
@@ -40,6 +104,7 @@ struct SharingPinSheet: View {
     @Environment(\.dismiss) private var dismiss
     let device: XiaomiCloud.CloudDevice
     @State private var pin = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         NavigationStack {
@@ -49,8 +114,11 @@ struct SharingPinSheet: View {
                     .font(.footnote).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 SecureField("Sharing PIN", text: $pin)
                     .keyboardType(.numberPad).multilineTextAlignment(.center)
+                    .focused($focused)
                     .monoField()
-                if let err = model.errorText { Text(err).font(.footnote).foregroundStyle(Theme.bad).multilineTextAlignment(.center) }
+                if let err = model.errorText {
+                    Text(err).font(.footnote).foregroundStyle(Theme.bad).multilineTextAlignment(.center)
+                }
                 Button {
                     Task {
                         await model.selectCloudDevice(device, pincode: pin)
@@ -69,94 +137,45 @@ struct SharingPinSheet: View {
             .background(Theme.background)
             .navigationTitle("Sharing PIN").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { focused = true }
         }
         .presentationDetents([.medium])
         .presentationBackground(.black)
     }
 }
 
-struct SettingsSheet: View {
-    @EnvironmentObject var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var newPin = ""
-    @State private var renameText = ""
+/// Lock asks for confirmation; unlock asks for the Solta5 PIN when one is set.
+struct LockGuard: ViewModifier {
+    @ObservedObject var model: AppModel
+    @Binding var confirmLock: Bool?
+    @Binding var askPin: Bool
 
-    private var version: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(v) (\(b))"
+    /// Start the lock / unlock flow for the scooter's current state.
+    @MainActor
+    static func request(model: AppModel, confirmLock: Binding<Bool?>, askPin: Binding<Bool>) {
+        let locked = model.isLocked ?? false
+        if locked && model.hasPin {
+            askPin.wrappedValue = true
+        } else {
+            confirmLock.wrappedValue = !locked
+        }
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Toggle(isOn: $model.autoCruise) {
-                        Label("Turn on when connected", systemImage: "gauge.with.dots.needle.50percent")
-                    }
-                    .toggleStyle(MonoToggleStyle())
-                } header: {
-                    Text("Cruise control")
-                } footer: {
-                    Text("Each time the phone connects to the scooter, Solta5 switches cruise control on if it's off. You can still turn it off from the dashboard.")
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(confirmLock == true ? "Lock the scooter?" : "Unlock the scooter?",
+                                isPresented: Binding(get: { confirmLock != nil }, set: { if !$0 { confirmLock = nil } }),
+                                titleVisibility: .visible) {
+                if let lock = confirmLock {
+                    Button(lock ? "Lock" : "Unlock") { model.setLocked(lock); confirmLock = nil }
                 }
-
-                Section {
-                    Toggle(isOn: $model.autoConnect) {
-                        Label("Connect automatically", systemImage: "antenna.radiowaves.left.and.right")
-                    }
-                    .toggleStyle(MonoToggleStyle())
-                } header: {
-                    Text("Connection")
-                } footer: {
-                    Text("Connects to your saved scooter as soon as it's switched on nearby, and reconnects if the link drops.")
-                }
-
-                Section {
-                    if model.hasPin {
-                        Text("A PIN is required to unlock the scooter from the app.").font(.footnote).foregroundStyle(Theme.dim)
-                        Button(role: .destructive) { model.setPin(nil) } label: { Text("Remove PIN") }
-                    } else {
-                        SecureField("New PIN (4+ digits)", text: $newPin).keyboardType(.numberPad)
-                        Button("Set PIN") { if newPin.count >= 4 { model.setPin(newPin); newPin = "" } }
-                            .disabled(newPin.count < 4)
-                    }
-                } header: {
-                    Text("Unlock PIN")
-                }
-
-                if let profile = model.currentProfile {
-                    Section("Scooter name") {
-                        TextField(profile.name, text: $renameText)
-                        Button("Rename") {
-                            if !renameText.isEmpty { model.renameProfile(profile, to: renameText); renameText = "" }
-                        }.disabled(renameText.isEmpty)
-                    }
-                }
-
-                Section {
-                    Toggle(isOn: $model.writeEnabled) {
-                        Label("Edit all settings", systemImage: "slider.horizontal.3")
-                    }
-                    .toggleStyle(MonoToggleStyle())
-                } header: {
-                    Text("Controls")
-                } footer: {
-                    Text("Cruise control, tail light and lock are always available on the dashboard. This unlocks the other safe settings (ASR, TCS, energy recovery, units…). Firmware is never touched.")
-                }
-
-                Section("About") {
-                    LabeledContent("Version", value: version)
-                    Text("Unsigned build — install with AltStore, SideStore or Sideloadly.")
-                        .font(.footnote).foregroundStyle(Theme.dim)
+                Button("Cancel", role: .cancel) { confirmLock = nil }
+            }
+            .sheet(isPresented: $askPin) {
+                PinEntrySheet(title: "Unlock scooter") { pin in
+                    if model.verifyPin(pin) { model.setLocked(false); return true }
+                    return false
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .tint(Theme.ink)
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationBackground(.black)
     }
 }

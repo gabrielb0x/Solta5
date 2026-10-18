@@ -33,16 +33,24 @@ safe controls.
   against canonical vectors. Your scooter is recognised by the MAC in its
   MiBeacon advertisement; the app connects automatically when it is switched on
   nearby and reconnects if the link drops.
-- **Cruise control** on/off straight from the dashboard and ride mode, plus a
-  setting to **turn it on automatically every time the phone connects**.
-- **Dashboard**: battery ring + health, average speed, range, power, voltage,
-  current, riding mode, faults, temperatures, mileage, charge cycles, firmware
-  and serials, and a ride log.
-- **Safe controls**: cruise, tail light and lock are one tap away (lock asks for
-  confirmation and the optional unlock PIN); energy recovery, units, ASR/TCS and
-  the other non-destructive toggles are behind "Edit all settings".
-- **Black & white** Liquid Glass design on a true-black background.
-- **Ride mode**: full-screen speedometer with hold-to-lock, screen kept awake.
+- **Native Liquid Glass tab bar** (Home · Scooter · Trips · Settings) that
+  shrinks while you scroll, with the scooter's live status — battery, range and a
+  cruise-control button — riding above it on every tab.
+- **Home**: battery ring, range, cruise control, **speed mode P / D / S** (only
+  while standing still), tail light and lock, live speed / power / trip /
+  voltage / current. When the scooter is off: its last known battery, range and
+  odometer, and what's nearby.
+- **Scooter**: every safe setting as a real switch or picker — energy recovery,
+  traction control, smart downhill, hill parking, tail light, automatic
+  headlight, units… — plus battery health (cycles, temperature, energy
+  delivered), firmware, dates, tyre reminder and an "All values" list.
+- **Trips**: the current ride, odometer and totals, and the scooter's ride log —
+  kept on the iPhone so it's readable with the scooter off.
+- **Cruise control** setting to **turn it on automatically every time the phone
+  connects**; lock asks for confirmation, unlock asks for the optional PIN.
+- **Black & white** design on a true-black background.
+- **Ride mode**: full-screen speedometer (refreshed about twice as often),
+  hold-to-lock, screen kept awake.
 
 The app does **not** flash firmware — that stays in the Python tooling / web UI
 below.

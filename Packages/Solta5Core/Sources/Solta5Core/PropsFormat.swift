@@ -1,10 +1,36 @@
 import Foundation
 
-public struct RideRecord: Equatable {
+public struct RideRecord: Equatable, Codable {
     public let dur: String
     public let dist: String
     public let avg: String
     public let top: String
+    /// The numbers behind the strings; distance and speeds are in the scooter's unit.
+    public let minutes: Double
+    public let distance: Double
+    public let avgSpeed: Double
+    public let topSpeed: Double
+    public let imperial: Bool
+}
+
+/// Lifetime battery counters decoded from 4.7 (MORE_BATTERY_INFO).
+public struct BatteryInfo: Equatable {
+    public let energyKWh: Double
+    public let capacityAh: Int
+    public let deepDischarges: Int
+}
+
+/// 4.8 (MORE_BATTERY_INFO_2): when the battery last hit an extreme temperature.
+public struct BatteryExtremes: Equatable {
+    public let extremeTemperatureAt: DateComponents?
+    public let chargingSeconds: Int
+}
+
+/// 3.7 (TIRE_MAINTENANCE): decimal "[state][interval days][remaining days]".
+public struct TireMaintenance: Equatable {
+    public let reminderOn: Bool
+    public let intervalDays: Int
+    public let remainingDays: Int
 }
 
 /// A single property rendered for display (the Swift analogue of the object
@@ -21,11 +47,15 @@ public struct FormattedProperty: Equatable {
     public let num: Double?
     public let rides: [RideRecord]?
     public let groups: [String]
+    /// Decoded value as a string, for the structured parsers. Always nil for secrets.
+    public let raw: String?
 
     public init(key: String, siid: Int, piid: Int, name: String, label: String, type: String,
-                secret: Bool, text: String, num: Double?, rides: [RideRecord]?, groups: [String]) {
+                secret: Bool, text: String, num: Double?, rides: [RideRecord]?, groups: [String],
+                raw: String? = nil) {
         self.key = key; self.siid = siid; self.piid = piid; self.name = name; self.label = label
         self.type = type; self.secret = secret; self.text = text; self.num = num; self.rides = rides; self.groups = groups
+        self.raw = raw
     }
 }
 
@@ -76,41 +106,59 @@ extension Catalog {
         return "\(sec) s"
     }
 
+    public static func tireMaintenance(_ raw: String?) -> TireMaintenance? {
+        let s = (raw ?? "").trimmingCharacters(in: .whitespaces)
+        guard s.count >= 7, s.allSatisfy({ $0.isNumber }) else { return nil }
+        let arr = Array(s)
+        return TireMaintenance(reminderOn: arr[0] != "2",
+                               intervalDays: Int(String(arr[1..<4])) ?? 0,
+                               remainingDays: Int(String(arr[4..<7])) ?? 0)
+    }
+
+    public static func batteryInfo(_ raw: String?) -> BatteryInfo? {
+        let s = (raw ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        guard s.count >= 14, s.allSatisfy({ $0.isHexDigit }) else { return nil }
+        let a = Array(s)
+        func h(_ r: Range<Int>) -> Int { Int(String(a[r]), radix: 16) ?? 0 }
+        return BatteryInfo(energyKWh: Double(h(0..<6)) / 1000.0, capacityAh: h(6..<10), deepDischarges: h(10..<14))
+    }
+
+    public static func batteryExtremes(_ raw: String?) -> BatteryExtremes? {
+        let s = (raw ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        guard s.count >= 16, s.allSatisfy({ $0.isHexDigit }) else { return nil }
+        let a = Array(s)
+        func h(_ r: Range<Int>) -> Int { Int(String(a[r]), radix: 16) ?? 0 }
+        let y = h(0..<2), mo = h(2..<4), d = h(4..<6)
+        let at: DateComponents? = (y == 0 && mo == 0 && d == 0) ? nil
+            : DateComponents(year: 2000 + y, month: mo, day: d, hour: h(6..<8), minute: h(8..<10), second: h(10..<12))
+        return BatteryExtremes(extremeTemperatureAt: at, chargingSeconds: h(12..<16))
+    }
+
     static func fmtTire(_ raw: String) -> String {
-        let s = raw.trimmingCharacters(in: .whitespaces)
-        if s.count >= 7, s.allSatisfy({ $0.isNumber }) {
-            let arr = Array(s)
-            let state = arr[0] == "2" ? "off" : "on"
-            let interval = Int(String(arr[1..<4])) ?? 0
-            let remaining = Int(String(arr[4..<7])) ?? 0
-            return "reminder \(state), interval \(interval) days, remaining \(remaining) days"
+        guard let t = tireMaintenance(raw) else {
+            let s = raw.trimmingCharacters(in: .whitespaces)
+            return s.isEmpty ? "empty" : s
         }
-        return s.isEmpty ? "empty" : s
+        return "reminder \(t.reminderOn ? "on" : "off"), interval \(t.intervalDays) days, remaining \(t.remainingDays) days"
     }
 
     static func fmtMoreBattery(_ raw: String) -> String {
-        let s = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        if s.count >= 14, s.allSatisfy({ $0.isHexDigit }) {
-            let a = Array(s)
-            let energy = Double(Int(String(a[0..<6]), radix: 16) ?? 0) / 1000.0
-            let capacity = Int(String(a[6..<10]), radix: 16) ?? 0
-            let deep = Int(String(a[10..<14]), radix: 16) ?? 0
-            return "output \(String(format: "%.2f", energy)) kWh, capacity \(capacity) Ah, deep discharges \(deep)"
+        guard let b = batteryInfo(raw) else {
+            let s = raw.trimmingCharacters(in: .whitespaces).lowercased()
+            return s.isEmpty ? "empty" : s
         }
-        return s.isEmpty ? "empty" : s
+        return "output \(String(format: "%.2f", b.energyKWh)) kWh, capacity \(b.capacityAh) Ah, deep discharges \(b.deepDischarges)"
     }
 
     static func fmtMoreBattery2(_ raw: String) -> String {
-        let s = raw.trimmingCharacters(in: .whitespaces).lowercased()
-        if s.count >= 16, s.allSatisfy({ $0.isHexDigit }) {
-            let a = Array(s)
-            func h(_ r: Range<Int>) -> Int { Int(String(a[r]), radix: 16) ?? 0 }
-            let y = h(0..<2), mo = h(2..<4), d = h(4..<6)
-            let hh = h(6..<8), mi = h(8..<10), se = h(10..<12), charge = h(12..<16)
-            if y == 0 && mo == 0 && d == 0 { return "extreme temp: no data, charging \(charge) s" }
-            return "extreme temp: \(String(format: "%04d", y))-\(pad2(mo))-\(pad2(d)) \(pad2(hh)):\(pad2(mi)):\(pad2(se)), charging \(charge) s"
+        guard let e = batteryExtremes(raw) else {
+            let s = raw.trimmingCharacters(in: .whitespaces).lowercased()
+            return s.isEmpty ? "empty" : s
         }
-        return s.isEmpty ? "empty" : s
+        guard let at = e.extremeTemperatureAt else { return "extreme temp: no data, charging \(e.chargingSeconds) s" }
+        let date = "\(String(format: "%04d", at.year ?? 0))-\(pad2(at.month ?? 0))-\(pad2(at.day ?? 0))"
+        let time = "\(pad2(at.hour ?? 0)):\(pad2(at.minute ?? 0)):\(pad2(at.second ?? 0))"
+        return "extreme temp: \(date) \(time), charging \(e.chargingSeconds) s"
     }
 
     public static func rideRecords(_ raw: String, unitMult: Double) -> [RideRecord] {
@@ -138,7 +186,9 @@ extension Catalog {
             out.append(RideRecord(dur: dtxt,
                                   dist: String(format: "%.1f %@", dist, dunit),
                                   avg: String(format: "%.1f %@", avg, sunit),
-                                  top: String(format: "%.1f %@", top, sunit)))
+                                  top: String(format: "%.1f %@", top, sunit),
+                                  minutes: dur, distance: dist, avgSpeed: avg, topSpeed: top,
+                                  imperial: unitMult != 1.0))
         }
         return out
     }
@@ -197,6 +247,7 @@ extension Catalog {
         }
 
         return FormattedProperty(key: key, siid: siid, piid: piid, name: name, label: label,
-                                 type: typeStr, secret: false, text: text, num: num, rides: rides, groups: groups)
+                                 type: typeStr, secret: false, text: text, num: num, rides: rides, groups: groups,
+                                 raw: asString(decoded))
     }
 }

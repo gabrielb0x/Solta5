@@ -1,0 +1,329 @@
+import Solta5Core
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Battery ring: white while healthy, amber/red only when it gets low.
+struct BatteryRing: View {
+    var pct: Double?
+    var charging = false
+    var size: CGFloat = 128
+    var lineWidth: CGFloat = 12
+
+    var body: some View {
+        let p = max(0, min(100, pct ?? 0))
+        let color = Theme.batteryColor(pct)
+        ZStack {
+            Circle()
+                .stroke(Theme.faint, lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: CGFloat(p / 100))
+                .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.easeInOut(duration: 0.5), value: p)
+            VStack(spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(pct == nil ? "—" : "\(Int(p.rounded()))")
+                        .font(.system(size: size * 0.3, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: p))
+                    if pct != nil {
+                        Text("%").font(.system(size: size * 0.12, weight: .semibold, design: .rounded))
+                    }
+                }
+                .foregroundStyle(color)
+                if charging {
+                    Label("Charging", systemImage: "bolt.fill")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Theme.dim)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery")
+        .accessibilityValue(pct.map { "\(Int($0.rounded())) percent" } ?? "unknown")
+    }
+}
+
+/// One live number on a quiet surface.
+struct MetricTile: View {
+    var title: String
+    var value: String
+    var unit = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(.system(.title3, design: .rounded).weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if !unit.isEmpty {
+                    Text(unit).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+enum ChipKind { case neutral, strong, warn, bad }
+
+/// Status pill. `strong` = filled white (an "on" state), `neutral` = outlined.
+struct Chip: View {
+    var text: String
+    var kind: ChipKind = .neutral
+    var icon: String?
+
+    var body: some View {
+        let content = HStack(spacing: 5) {
+            if let icon = icon { Image(systemName: icon).font(.caption2) }
+            Text(text).font(.caption).fontWeight(.medium)
+        }
+        .padding(.vertical, 6).padding(.horizontal, 12)
+
+        switch kind {
+        case .strong:
+            content.foregroundStyle(Color.black).background(Color.white, in: Capsule())
+        case .neutral:
+            content.foregroundStyle(Theme.ink).overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+        case .warn:
+            content.foregroundStyle(Theme.warn).overlay(Capsule().stroke(Theme.warn.opacity(0.5), lineWidth: 1))
+        case .bad:
+            content.foregroundStyle(Theme.bad).overlay(Capsule().stroke(Theme.bad.opacity(0.6), lineWidth: 1))
+        }
+    }
+}
+
+/// Icon + title header inside a card.
+struct SectionHeader: View {
+    var icon: String
+    var title: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(Theme.dim)
+            Text(title).font(.headline)
+            Spacer()
+        }
+    }
+}
+
+/// Title above a group of cards on the scrolling screens.
+struct GroupTitle: View {
+    var title: String
+    var detail: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.title3.weight(.semibold))
+            Spacer()
+            if let detail = detail {
+                Text(detail).font(.footnote).foregroundStyle(Theme.dim)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 10)
+    }
+}
+
+/// Square quick control (tail light, lock…): white when on, Liquid Glass when off.
+struct ControlTile: View {
+    var icon: String
+    var title: String
+    var isOn: Bool?
+    var busy = false
+    var onText = "On"
+    var offText = "Off"
+    var action: () -> Void
+
+    var body: some View {
+        let on = isOn == true
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.title3.weight(.semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small).tint(on ? .black : .white) }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold))
+                    Text(isOn.map { $0 ? onText : offText } ?? "—")
+                        .font(.caption)
+                        .foregroundStyle(on ? Color.black.opacity(0.6) : Theme.dim)
+                }
+            }
+            .foregroundStyle(on ? Color.black : Theme.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background { if on { shape.fill(Color.white) } }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: shape)
+        .disabled(isOn == nil)
+        .animation(.easeInOut(duration: 0.2), value: on)
+        .sensoryFeedback(.selection, trigger: on)
+        .accessibilityValue(isOn.map { $0 ? onText : offText } ?? "Unknown")
+    }
+}
+
+/// P / D / S speed-mode switch on a Liquid Glass capsule.
+struct ModeSelector: View {
+    let current: Int?
+    var enabled = true
+    let onSelect: (RidingMode) -> Void
+    @Namespace private var selection
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(RidingMode.allCases) { mode in
+                segment(mode)
+            }
+        }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
+        .opacity(enabled ? 1 : 0.55)
+        .animation(.snappy(duration: 0.25), value: current)
+        .sensoryFeedback(.selection, trigger: current)
+    }
+
+    private func segment(_ mode: RidingMode) -> some View {
+        let selected = current == mode.rawValue
+        return Button { onSelect(mode) } label: {
+            VStack(spacing: 1) {
+                Text(mode.letter).font(.system(.title3, design: .rounded).weight(.heavy))
+                Text(mode.title).font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(selected ? Color.black : Theme.ink)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background {
+                if selected {
+                    Capsule().fill(Color.white).matchedGeometryEffect(id: "selection", in: selection)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel("\(mode.title) mode")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Icon + title (+ optional explanation) used by the settings rows.
+struct RowLabel: View {
+    var title: String
+    var subtitle: String?
+    var icon: String
+    var busy = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.body)
+                .frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if busy { ProgressView().controlSize(.mini) }
+                }
+                if let subtitle = subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(Theme.dim)
+                }
+            }
+        }
+    }
+}
+
+/// Bluetooth signal strength as three bars.
+struct SignalBars: View {
+    var rssi: Int
+
+    var body: some View {
+        let level = rssi > -60 ? 3 : (rssi > -75 ? 2 : 1)
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(1...3, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(i <= level ? Theme.ink : Theme.faint)
+                    .frame(width: 4, height: CGFloat(4 + i * 4))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Signal \(level) of 3")
+    }
+}
+
+/// A captcha / QR image on a white card.
+struct WhiteImageCard: View {
+    let data: Data
+    var height: CGFloat = 70
+
+    var body: some View {
+        #if canImport(UIKit)
+        if let ui = UIImage(data: data) {
+            Image(uiImage: ui).resizable().interpolation(.medium).scaledToFit()
+                .frame(height: height)
+                .padding(8)
+                .frame(maxWidth: .infinity)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        #endif
+    }
+}
+
+/// Number formatting shared by the screens.
+enum Fmt {
+    /// "12" or "12.5" — at most one decimal, none when whole.
+    static func num(_ v: Double?, decimals: Int = 1) -> String {
+        guard let v = v, v.isFinite else { return "—" }
+        return v.formatted(.number.precision(.fractionLength(0...decimals)))
+    }
+
+    static func whole(_ v: Double?) -> String {
+        guard let v = v, v.isFinite else { return "—" }
+        return v.formatted(.number.precision(.fractionLength(0)))
+    }
+
+    /// 125 → "2h 05m", 24 → "24 min".
+    static func minutes(_ m: Double) -> String {
+        let total = Int(m.rounded())
+        if total >= 60 { return "\(total / 60)h \(String(format: "%02d", total % 60))m" }
+        return "\(total) min"
+    }
+
+    static func ago(_ date: Date) -> String {
+        date.formatted(.relative(presentation: .named))
+    }
+
+    static func date(_ comps: DateComponents?) -> String? {
+        guard let comps = comps, let date = Calendar(identifier: .gregorian).date(from: comps) else { return nil }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// "250618" (YYMMDD) or "20260811" (YYYYMMDD), as the scooter stores dates.
+    static func ymd(_ raw: String?) -> String? {
+        guard let s = raw?.trimmingCharacters(in: .whitespaces), s.allSatisfy({ $0.isNumber }) else { return nil }
+        let d = Array(s)
+        func part(_ r: Range<Int>) -> Int { Int(String(d[r])) ?? 0 }
+        var comps = DateComponents()
+        switch d.count {
+        case 8: comps.year = part(0..<4); comps.month = part(4..<6); comps.day = part(6..<8)
+        case 6: comps.year = 2000 + part(0..<2); comps.month = part(2..<4); comps.day = part(4..<6)
+        default: return nil
+        }
+        guard let date = Calendar(identifier: .gregorian).date(from: comps) else { return nil }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+}

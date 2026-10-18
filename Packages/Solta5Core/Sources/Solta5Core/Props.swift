@@ -69,6 +69,8 @@ public enum Catalog {
     public struct Writable { public let type: Int; public let confirm: String?; public let values: [Int]? }
 
     public static let writable: [String: Writable] = [
+        // Speed mode: only the three released modes (P/D/S), verified live by SET + read-back.
+        "1.1": Writable(type: 1, confirm: nil, values: RidingMode.allCases.map { $0.rawValue }),
         "2.2": Writable(type: 0, confirm: "Lock / unlock the scooter?", values: nil),
         "2.3": Writable(type: 0, confirm: nil, values: nil),
         "2.4": Writable(type: 0, confirm: nil, values: nil),
@@ -158,5 +160,58 @@ public enum Catalog {
     public static func unitMultiplier(_ mileageUnitValue: Double?) -> Double {
         guard let v = mileageUnitValue else { return 1.0 }
         return v != 1 ? 0.6213712 : 1.0
+    }
+
+    /// Little-endian bytes of an integer SET value for spec type `tcode`.
+    /// Nil for FLOAT / STRING / unknown types — the app never writes those.
+    public static func encode(_ value: Int, tcode: Int) -> [UInt8]? {
+        let size: Int
+        switch tcode {
+        case 0: return [value != 0 ? 1 : 0]
+        case 1, 2: size = 1
+        case 3, 4: size = 2
+        case 5, 6: size = 4
+        case 7, 8: size = 8
+        default: return nil
+        }
+        var bits = UInt64(bitPattern: Int64(value))
+        var out = [UInt8]()
+        for _ in 0..<size {
+            out.append(UInt8(bits & 0xff))
+            bits >>= 8
+        }
+        return out
+    }
+}
+
+/// Speed modes of property 1.1. The firmware also knows 4 ("X"), which Xiaomi never
+/// released — the app displays it if the scooter reports it but never sets it.
+public enum RidingMode: Int, CaseIterable, Identifiable {
+    case walk = 11
+    case standard = 2
+    case sport = 3
+
+    public var id: Int { rawValue }
+
+    public var letter: String {
+        switch self {
+        case .walk: return "P"
+        case .standard: return "D"
+        case .sport: return "S"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .walk: return "Walk"
+        case .standard: return "Standard"
+        case .sport: return "Sport"
+        }
+    }
+
+    /// Letter for any raw value the scooter reports, including the unreleased 4.
+    public static func letter(raw: Int) -> String? {
+        if let mode = RidingMode(rawValue: raw) { return mode.letter }
+        return raw == 4 ? "X" : nil
     }
 }

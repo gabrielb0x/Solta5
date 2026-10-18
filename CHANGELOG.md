@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.3.0] — 2026-10-18
+
+### New
+- **Redesigned app** around the system **Liquid Glass tab bar** — Home, Scooter,
+  Trips, Settings. It shrinks while you scroll, and a **status bar above it**
+  shows the scooter's battery and range with a cruise-control button on every tab
+  (tap it to jump to Home).
+- **Speed mode P / D / S** on the Home tab (walk / standard / sport — the same
+  modes as the power button). It only changes while the scooter is standing still.
+- **Scooter tab** with real controls for every safe setting: energy recovery
+  (weak / medium / strong), traction control, smart downhill, hill parking, tail
+  light, automatic headlight, ambient light (models that have it), units,
+  Bluetooth search. Controls switch instantly and confirm with the scooter.
+- **Battery details**: health, charge cycles, temperature, energy delivered,
+  deep discharges, last extreme-temperature event. **Device details**: firmware,
+  battery firmware, production / activation dates, tyre reminder. **All values**
+  lists everything the scooter reports.
+- **Trips tab**: the current ride, odometer, totals and the scooter's ride log.
+- **Works with the scooter off**: the last known battery, range, odometer and
+  ride log are kept on the iPhone and shown until the next connection.
+- First launch walks you through adding the scooter; the Xiaomi account and the
+  manual key moved to Settings, with a two-step PIN setup.
+
+### Changed
+- Ride mode reads the speed about twice as often, shows the speed mode, and is a
+  proper full-screen view.
+- The "Edit all settings" switch is gone: each setting is an explicit control.
+  The lock still asks for confirmation (and the PIN to unlock); factory reset
+  and firmware are never exposed.
+- Content sits on quiet solid cards; Liquid Glass is used for controls and
+  navigation, as Apple recommends (fewer glass layers on screen, smoother).
+
+### Fixed
+- Speeds and distances showed "km/h" / "km" even when the scooter is set to
+  miles.
+
 ## [1.2.0] — 2026-10-18
 
 ### Fixed
