@@ -1,3 +1,4 @@
+import Solta5Core
 import SwiftUI
 
 struct PinEntrySheet: View {
