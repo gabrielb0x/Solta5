@@ -550,6 +550,10 @@ final class AppModel: ObservableObject {
         do {
             try await ble.connectAndPrepare(id: device.id)
             let t = Transport(link: ble)
+            // Surface the secure-login handshake steps in the Activity log, so a
+            // connection failure (e.g. "Stage A: device public key not received")
+            // can be diagnosed from the device.
+            t.onLog = { [weak self] msg in Task { @MainActor in self?.addEvent(msg) } }
             setStatus(.login, "Secure login…")
             let sk = try await LoginFlow.login(t, ltmk32: ltmk)
             let client = SpecClient(transport: t, sessionKey: sk)

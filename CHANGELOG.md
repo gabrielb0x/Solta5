@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.1] — 2026-10-22
+
+### Fixed
+- **Secure login failing with "Stage A: device public key not received".** The
+  v1.4.0 "faster connection" change made the MNG handshake proceed before the
+  scooter's Bluetooth chip was ready for the stage-A key exchange. Restored the
+  proven handshake timing from the reference implementation — connecting is a touch
+  slower again, but reliable.
+- The secure-login handshake steps now show in **Settings → Diagnostics →
+  Activity**, so a failed connection can be diagnosed from the phone.
+
 ## [1.5.0] — 2026-10-22
 
 A deep pass over the BLE/MCU research for anything else reachable from the app.

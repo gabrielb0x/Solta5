@@ -102,33 +102,20 @@ public final class Transport {
     public func a4Handshake() async throws -> Bool {
         clearRx()
         try await write(Ch.control, [Pkt.a4])
-        // Return the instant the MNG packet arrives rather than waiting out a full
-        // silence window — the old `drain(3000)` added ~3 s of dead time to every
-        // connection even when the device answered immediately.
-        let deadline = Date().addingTimeInterval(3.0)
-        while Date() < deadline {
-            guard let (s, b) = await pull(timeoutMs: Transport.remainingMs(until: deadline)) else { break }
-            guard s == Ch.login, b.count >= 6, b[0] == 0, b[1] == 0, b[2] == Pkt.mng else { continue }
+        // Wait out the full silence window: the RTL8762C needs this settling time
+        // after the MNG exchange before the stage-A pubkey exchange works reliably.
+        // (A v1.4 attempt to return early here broke the secure login on-device.)
+        let got = await drain(timeoutMs: 3000)
+        for (s, b) in got where s == Ch.login && b.count >= 6 && b[0] == 0 && b[1] == 0 && b[2] == Pkt.mng {
             pkgNum = Int(b[4])
             dmtu = Int(b[5])
             let ack: [UInt8] = [0, 0, Pkt.mngAck, b[3], UInt8(pkgNum), UInt8(dmtu)]
             try await write(Ch.login, ack)
+            await drain(timeoutMs: 1000)
             return true
         }
         log("[!] MNG not received")
         return false
-    }
-
-    /// Pull until a CH_CONTROL packet (the login 0x21/0x22 result) arrives, returning
-    /// as soon as it does instead of waiting out a silence window. Returns `lastCtrl`.
-    public func waitForControl(timeoutMs: Int) async -> [UInt8]? {
-        if lastCtrl != nil { return lastCtrl }
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
-            guard let (s, _) = await pull(timeoutMs: Transport.remainingMs(until: deadline)) else { break }
-            if s == Ch.control { return lastCtrl }
-        }
-        return lastCtrl
     }
 
     public func waitAckFull(timeoutMs: Int, charSid: UInt16 = Ch.login) async -> (status: Int?, seqs: [Int]) {

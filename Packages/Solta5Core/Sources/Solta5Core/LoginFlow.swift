@@ -50,8 +50,7 @@ public enum LoginFlow {
 
         transport.lastCtrl = nil
         _ = try await transport.sendStream(channel: 5, payload: enc)
-        // Return as soon as the 0x21/0x22 result lands instead of draining for 3 s.
-        _ = await transport.waitForControl(timeoutMs: 3000)
+        await transport.drain(timeoutMs: 3000)
 
         let res = transport.lastCtrl
         transport.onLog?("  --- device reply on 0x0010: \(res.map { Bytes.hex($0) } ?? "none") ---")
@@ -66,8 +65,7 @@ public enum LoginFlow {
     public static func login(_ transport: Transport, ltmk32: [UInt8]) async throws -> [UInt8] {
         guard try await transport.a4Handshake() else { throw LoginError.transportNotUp }
         // Device sometimes re-sends MNG — acknowledge again, like the Python main().
-        // A short window is enough; the device keeps re-sending until it is acked.
-        for (s, b) in await transport.drain(timeoutMs: 400) where s == Ch.login && b.count >= 3 && b[2] == 4 {
+        for (s, b) in await transport.drain(timeoutMs: 1000) where s == Ch.login && b.count >= 3 && b[2] == 4 {
             var ack: [UInt8] = [0, 0, 5, 0]
             ack.append(UInt8(transport.pkgNum))
             ack.append(UInt8(transport.dmtu))
