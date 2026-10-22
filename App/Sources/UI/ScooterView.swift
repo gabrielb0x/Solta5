@@ -228,11 +228,16 @@ private struct SecuritySection: View {
 }
 
 private struct GeneralSection: View {
+    @EnvironmentObject var model: AppModel
+
     var body: some View {
         Section("General") {
             SettingChoice(key: "3.5", title: "Units", subtitle: "For distances and speeds.", icon: "ruler",
                           options: [(1, "Kilometres"), (0, "Miles")])
             SettingToggle(key: "2.17", title: "Bluetooth search", icon: "antenna.radiowaves.left.and.right")
+            if model.isAvailable("2.11") {
+                LabeledContent("Range algorithm", value: model.properties["2.11"]?.text ?? "—")
+            }
         }
     }
 }
@@ -281,10 +286,14 @@ private struct BatterySection: View {
                 LabeledContent("Voltage", value: model.num("1.4").map { "\(Fmt.num($0, decimals: 2)) V" } ?? "—")
                 if let info = Catalog.batteryInfo(model.properties["4.7"]?.raw) {
                     LabeledContent("Energy delivered", value: "\(Fmt.num(info.energyKWh, decimals: 2)) kWh")
+                    if info.capacityAh > 0 { LabeledContent("Capacity", value: "\(info.capacityAh) Ah") }
                     LabeledContent("Deep discharges", value: "\(info.deepDischarges)")
                 }
                 if let ext = Catalog.batteryExtremes(model.properties["4.8"]?.raw) {
                     LabeledContent("Extreme temperature", value: Fmt.date(ext.extremeTemperatureAt) ?? "Never")
+                    if ext.chargingSeconds > 0 {
+                        LabeledContent("Total charge time", value: Fmt.minutes(Double(ext.chargingSeconds) / 60))
+                    }
                 }
             } else {
                 LabeledContent("Last known charge", value: percent(snapshot?.battery))
@@ -312,6 +321,7 @@ private struct DeviceSection: View {
                 LabeledContent("Odometer", value: model.num("2.6").map { "\(Fmt.num($0)) \(model.distanceUnit)" } ?? "—")
                 LabeledContent("Firmware", value: model.properties["4.5"]?.raw ?? "—")
                 LabeledContent("Battery firmware", value: model.properties["4.3"]?.raw ?? "—")
+                if let chip = model.deviceInfo?.chip { LabeledContent("Bluetooth chip", value: chip) }
                 LabeledContent("Scooter temperature", value: model.num("3.3").map { "\(Fmt.whole($0)) °C" } ?? "—")
                 if let tire = Catalog.tireMaintenance(model.properties["3.7"]?.raw) {
                     LabeledContent("Tyre reminder", value: tire.reminderOn

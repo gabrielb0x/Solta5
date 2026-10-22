@@ -33,6 +33,14 @@ struct EventLine: Identifiable, Equatable {
     let message: String
 }
 
+/// Hardware identity read from the BLE chip's info channel (no login needed).
+struct DeviceInfo: Equatable {
+    var chip: String?
+    var bleVersion: String?
+    var mcuVersion: String?
+    var isEmpty: Bool { chip == nil && bleVersion == nil && mcuVersion == nil }
+}
+
 /// One result from the developer raw-property explorer (read-only).
 struct ProbeReading: Identifiable, Equatable {
     let id: Int
@@ -114,8 +122,12 @@ final class AppModel: ObservableObject {
     @Published var autoCruise: Bool { didSet { UserDefaults.standard.set(autoCruise, forKey: AppModel.autoCruiseKey) } }
     /// Opt-in developer tools: raw property explorer + experimental writes.
     @Published var developerMode: Bool { didSet { UserDefaults.standard.set(developerMode, forKey: AppModel.developerModeKey) } }
+    /// Apply the scooter's own change-pushes between polls (faster live updates).
+    @Published var livePush: Bool { didSet { UserDefaults.standard.set(livePush, forKey: AppModel.livePushKey) } }
     /// Read-only results from the developer raw-property explorer, newest first.
     @Published private(set) var probeLog: [ProbeReading] = []
+    /// BLE chip model + firmware, read from the info channel at connect.
+    @Published private(set) var deviceInfo: DeviceInfo?
 
     // Profiles + pending key
     @Published var profiles: [ScooterProfile] = []
@@ -135,6 +147,8 @@ final class AppModel: ObservableObject {
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
     /// Ad-hoc reads queued by the developer explorer, served by the poll loop.
     private var pendingProbes: [(Int, Int)] = []
+    /// Ad-hoc actions (op=5) queued by the developer explorer.
+    private var pendingActions: [(Int, Int)] = []
     private var probeSeq = 0
     /// Spec type each property reported on read — SETs reuse it.
     private var tcodes: [String: Int] = [:]
@@ -152,6 +166,7 @@ final class AppModel: ObservableObject {
     private static let autoConnectKey = "solta5.autoConnect"
     private static let autoCruiseKey = "solta5.autoCruise"
     private static let developerModeKey = "solta5.developerMode"
+    private static let livePushKey = "solta5.livePush"
 
     /// Read first after login: everything the home screen shows.
     private static let priorityKeys: [(Int, Int)] = [
@@ -169,6 +184,7 @@ final class AppModel: ObservableObject {
         autoConnect = defaults.object(forKey: AppModel.autoConnectKey) as? Bool ?? true
         autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
         developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
+        livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? false
         loadProfiles()
         restoreCloudSession()
         cloud.onLog = { [weak self] line in
@@ -526,6 +542,7 @@ final class AppModel: ObservableObject {
         properties = [:]
         tcodes = [:]
         pendingValues = [:]
+        deviceInfo = nil
         errorText = nil
         notice = nil
         controlMessage = nil
@@ -550,6 +567,7 @@ final class AppModel: ObservableObject {
             autoConnectAttempts[device.id] = nil
             setStatus(.ready, "Connected")
             addEvent("Connected to \(profile.name)")
+            await readDeviceInfo(t)
             startPolling(client)
         } catch {
             ble.disconnect()
@@ -584,6 +602,7 @@ final class AppModel: ObservableObject {
         spec = nil
         pendingSets.removeAll()
         pendingProbes.removeAll()
+        pendingActions.removeAll()
         pendingValues.removeAll()
         busyKeys.removeAll()
         setRideMode(false)
@@ -658,6 +677,7 @@ final class AppModel: ObservableObject {
             guard alive(gen) else { return false }
             await applyPendingSets(spec)
             await applyPendingProbes(spec)
+            await applyPendingActions(spec)
             await readOne(spec, s, p)
             await sleep(gap)
         }
@@ -685,6 +705,7 @@ final class AppModel: ObservableObject {
                 guard alive(gen) else { return }
                 await applyPendingSets(spec)
                 await applyPendingProbes(spec)
+                await applyPendingActions(spec)
                 await readOne(spec, s, p)
                 await sleep(riding ? 150 : 250)
                 step += 1
@@ -713,12 +734,19 @@ final class AppModel: ObservableObject {
             let idleUntil = Date().addingTimeInterval(1.0)
             while Date() < idleUntil && !rideMode {
                 guard alive(gen) else { return }
-                if !pendingSets.isEmpty || !pendingProbes.isEmpty {
+                if !pendingSets.isEmpty || !pendingProbes.isEmpty || !pendingActions.isEmpty {
                     await applyPendingSets(spec)
                     await applyPendingProbes(spec)
+                    await applyPendingActions(spec)
                     break
                 }
-                await sleep(100)
+                // Listen for the scooter's own change-pushes; this also paces the idle wait.
+                if livePush {
+                    let objs = (try? await spec.receivePush(timeoutMs: 150)) ?? []
+                    if !objs.isEmpty { applyPush(objs) } else { await sleep(50) }
+                } else {
+                    await sleep(100)
+                }
             }
         }
     }
@@ -739,34 +767,65 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     private func readOne(_ spec: SpecClient, _ siid: Int, _ piid: Int) async -> FormattedProperty? {
-        let key = "\(siid).\(piid)"
         do {
             guard let obj = try await spec.get(siid: siid, piid: piid) else { return nil }
             guard spec === self.spec else { return nil }
-            if let t = obj.tcode { tcodes[key] = t }
-            if key == "3.5", obj.status == 0 {
-                let d = Spec.decodeValue(tcode: obj.tcode, obj.value)
-                if case .int(let n) = d {
-                    unitMult = Catalog.unitMultiplier(Double(n))
-                    if imperial != (unitMult != 1.0) { imperial = unitMult != 1.0 }
-                }
-            }
-            var fmt = Catalog.format(siid: siid, piid: piid, tcode: obj.tcode, value: obj.value ?? [], unitMult: unitMult)
-            if obj.status != 0 {
-                fmt = FormattedProperty(key: fmt.key, siid: fmt.siid, piid: fmt.piid, name: fmt.name, label: fmt.label,
-                                        type: fmt.type, secret: fmt.secret, text: "unavailable",
-                                        num: nil, rides: fmt.rides, groups: fmt.groups)
-            }
-            if properties[key] != fmt {
-                properties[key] = fmt
-                if ["1.2", "1.7", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
-            }
-            lastUpdate = AppModel.clock.string(from: Date())
-            saveSnapshot()
-            return fmt
+            return store(siid: siid, piid: piid, obj: obj)
         } catch {
             return nil
         }
+    }
+
+    /// Format one read/pushed object, store it, and keep units + snapshot in sync.
+    @discardableResult
+    private func store(siid: Int, piid: Int, obj: Spec.ParsedObject) -> FormattedProperty {
+        let key = "\(siid).\(piid)"
+        if let t = obj.tcode { tcodes[key] = t }
+        if key == "3.5", obj.status == 0 {
+            let d = Spec.decodeValue(tcode: obj.tcode, obj.value)
+            if case .int(let n) = d {
+                unitMult = Catalog.unitMultiplier(Double(n))
+                if imperial != (unitMult != 1.0) { imperial = unitMult != 1.0 }
+            }
+        }
+        var fmt = Catalog.format(siid: siid, piid: piid, tcode: obj.tcode, value: obj.value ?? [], unitMult: unitMult)
+        if obj.status != 0 {
+            fmt = FormattedProperty(key: fmt.key, siid: fmt.siid, piid: fmt.piid, name: fmt.name, label: fmt.label,
+                                    type: fmt.type, secret: fmt.secret, text: "unavailable",
+                                    num: nil, rides: fmt.rides, groups: fmt.groups)
+        }
+        if properties[key] != fmt {
+            properties[key] = fmt
+            if ["1.2", "1.7", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
+        }
+        lastUpdate = AppModel.clock.string(from: Date())
+        saveSnapshot()
+        return fmt
+    }
+
+    /// Apply the properties carried by an unsolicited device push (change notifications).
+    private func applyPush(_ objects: [Spec.ParsedObject]) {
+        for obj in objects where !(obj.siid == 3 && obj.piid == 5) {
+            _ = store(siid: obj.siid, piid: obj.piid, obj: obj)
+        }
+    }
+
+    // MARK: - Device info (BLE chip, no login)
+
+    /// Read the BLE chip model and firmware from the info channel once connected.
+    private func readDeviceInfo(_ t: Transport) async {
+        var info = DeviceInfo()
+        if let ble = try? await t.readGatt(0x0004) { info.bleVersion = AppModel.ascii(ble) }
+        if let chip = try? await t.infoQuery(3) { info.chip = AppModel.ascii(chip) }
+        if let mcu = try? await t.infoQuery(1) { info.mcuVersion = AppModel.ascii(mcu) }
+        if !info.isEmpty { deviceInfo = info }
+    }
+
+    /// Printable ASCII only, trimmed — the info channel null-pads its strings.
+    private static func ascii(_ bytes: [UInt8]) -> String? {
+        let s = String(decoding: bytes.filter { $0 >= 0x20 && $0 < 0x7f }, as: UTF8.self)
+            .trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? nil : s
     }
 
     // MARK: - Values (optimistic) + units
@@ -913,12 +972,45 @@ final class AppModel: ObservableObject {
         if probeLog.count > 60 { probeLog.removeLast(probeLog.count - 60) }
     }
 
+    private func applyPendingActions(_ spec: SpecClient) async {
+        while !pendingActions.isEmpty, spec === self.spec {
+            let (s, a) = pendingActions.removeFirst()
+            do {
+                let res = try await spec.action(siid: s, aiid: a)
+                let msg = res.ok ? "Action \(s).\(a): accepted"
+                    : "Action \(s).\(a): refused (\(res.status.map { "status \($0)" } ?? "no answer"))"
+                controlMessage = msg
+                addEvent(msg)
+            } catch {
+                controlMessage = "Action \(s).\(a): \(error)"
+                addEvent("Action \(s).\(a): error \(error)")
+            }
+        }
+    }
+
     /// Developer-only write that bypasses the writable allow-list. Still reports
     /// accepted / refused through the normal `performSet` path, so a rejection is harmless.
     func experimentalSet(siid: Int, piid: Int, value: Int) {
         guard developerMode, phase == .ready, siid > 0, piid > 0 else { return }
         let key = "\(siid).\(piid)"
-        enqueue(key: key, typeCode: tcodes[key] ?? Catalog.writable[key]?.type ?? 1, value: value)
+        let fallback = (Catalog.boolProps.contains(key) || key == "4.6") ? 0 : 1
+        enqueue(key: key, typeCode: tcodes[key] ?? Catalog.writable[key]?.type ?? fallback, value: value)
+    }
+
+    /// Developer-only MIoT action (op=5). No actions are confirmed on this scooter.
+    func experimentalAction(siid: Int, aiid: Int) {
+        guard developerMode, phase == .ready, siid > 0, aiid > 0 else { return }
+        pendingActions.removeAll { $0.0 == siid && $0.1 == aiid }
+        pendingActions.append((siid, aiid))
+        addEvent("Experimental action \(siid).\(aiid) queued")
+    }
+
+    /// Restore the scooter's user settings to defaults (SET 4.6 = 1). Does NOT touch
+    /// firmware or the Bluetooth key; the UI confirms before calling this.
+    func restoreSettings() {
+        guard developerMode, phase == .ready else { return }
+        addEvent("Experimental: restoring scooter settings (4.6)")
+        experimentalSet(siid: 4, piid: 6, value: 1)
     }
 
     /// Experimental: ask the controller for riding mode X (4) — the unreleased

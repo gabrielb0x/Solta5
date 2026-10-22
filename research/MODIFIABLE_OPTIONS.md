@@ -49,6 +49,32 @@ the live sweep only ever observed `{2, 3, 0x0B}` on this scooter (§34.2), so 4 
 status error (harmless). Exposed in the app under Settings → Developer → "Try mode
 X / Performance" so it is an informed, opt-in choice.
 
+## Other reachable surfaces now used by the app (v1.5.0)
+
+Beyond the writable spec props, these are reachable over BLE and are now wired up:
+
+- **Info channel `0x001c`** (no login, REPORT §7 / BLE.md §7): opcode `1`=MCU fw,
+  `3`=chip `RTL8762C`, `0`=proto. Plus `0x0004` read = BLE fw plaintext. → shown as
+  Hardware info.
+- **Change-pushes on `0x001b`** (BLE.md §6, spec_listen.py): 20 subscribable props
+  (`1.1 1.2 1.4 1.5 1.6 1.7 1.8 1.9 2.1 2.7 2.13 2.14 2.15 2.16 2.17 2.18 3.1 3.2
+  3.4 3.10`), pushed on change. → opt-in "Live updates" applies them between polls.
+- **`2.11` range algorithm** — readable, was never read before. Now shown.
+- **`4.6` restore settings** — write-only (GET returns `0xf05f`), `SET BOOL=1`
+  resets user settings only (not fw/ltmk). → Developer "Restore scooter settings".
+- **ACTION op=5** — framing supported (REPORT §20.4); no scooter action (aiid) is
+  confirmed on this model, so it's exposed only in the raw explorer.
+- Experimental writes to read-only-in-practice props (`2.10` ASR, `2.18` fake
+  shutdown, `3.4` lock alarm) — in the Developer screen, each reports accept/refuse.
+
+## NOT reachable from the app (firmware boundary)
+
+Raw MCU telemetry — per-phase currents, FOC loop, the speed-limit PID at `0x1d078`
+(REPORT §35.3, §69–§72) — lives on the controller and is read by the BLE chip over
+USART3; the phone only sees the MIoT properties the chip chooses to expose. There is
+no universal MCU dispatcher over BLE (§35.3). So no extra live telemetry beyond the
+spec props, and no speed-cap change without an NVM write.
+
 ## Speed cap — why "35 km/h" is not a toggle (REPORT §71.4/§71.5)
 
 The limit is the discrete RIDING_MODE, not a number. The firmware's built-in

@@ -81,6 +81,24 @@ public final class Transport {
         return out
     }
 
+    /// Query the BLE chip's info channel (0x001c) — chip model, BLE/MCU firmware,
+    /// protocol version. Needs no login. Writes one opcode byte and returns the reply
+    /// payload, or nil on timeout or an error reply (first byte 0xff). Call it only
+    /// when nothing else is consuming the rx stream (e.g. before login starts).
+    public func infoQuery(_ op: UInt8, timeoutMs: Int = 1500) async throws -> [UInt8]? {
+        clearRx()
+        try await write(Ch.mcu, [op])
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while Date() < deadline {
+            guard let (s, b) = await receive(timeoutMs: Transport.remainingMs(until: deadline)) else { break }
+            if s == Ch.mcu {
+                if let f = b.first, f == 0xff { return nil }
+                return b
+            }
+        }
+        return nil
+    }
+
     public func a4Handshake() async throws -> Bool {
         clearRx()
         try await write(Ch.control, [Pkt.a4])

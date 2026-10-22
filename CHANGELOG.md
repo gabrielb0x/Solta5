@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.5.0] — 2026-10-22
+
+A deep pass over the BLE/MCU research for anything else reachable from the app.
+
+### New
+- **Hardware info**: the Scooter tab now shows the **Bluetooth chip** (RTL8762C)
+  and the Developer screen shows BLE + MCU firmware, read from the chip's info
+  channel (`0x001c` / `0x0004`) — no login needed.
+- **Live updates** (Settings → Connection, opt-in): applies the scooter's own
+  change-pushes on `0x001b` between polls, for snappier speed/status.
+- **Range algorithm** (`2.11`) is now read and shown.
+- **Battery**: adds pack **capacity (Ah)** and **total charge time**, decoded from
+  the battery info blobs.
+- **Developer screen** gained a lot:
+  - **Experimental toggles** for properties Xiaomi leaves read-only — **ASR**
+    (`2.10`), **fake shutdown** (`2.18`), **lock alarm** (`3.4`).
+  - **Restore scooter settings** (`4.6`, write-only) with confirmation.
+  - The raw explorer now does **Read / Write / Action** (GET op=2, SET op=0,
+    ACTION op=5) for any `siid.piid`, with a confirmation before any write.
+
+### Notes
+- Honest boundary from the research: the raw motor/controller telemetry (per-phase
+  currents, FOC, the speed-limit PID) lives on the MCU and is **not** reachable
+  over Bluetooth — the BLE chip only exposes the MIoT properties the app already
+  reads. Experimental writes/actions may be refused by the scooter (harmless).
+
 ## [1.4.0] — 2026-10-22
 
 ### New

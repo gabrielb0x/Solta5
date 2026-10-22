@@ -56,6 +56,12 @@ struct SettingsView: View {
                          icon: "gauge.with.dots.needle.50percent")
             }
             .toggleStyle(MonoToggleStyle())
+            Toggle(isOn: $model.livePush) {
+                RowLabel(title: "Live updates",
+                         subtitle: "Reacts to the scooter's own change-pushes between polls — snappier speed and status (experimental).",
+                         icon: "bolt.horizontal")
+            }
+            .toggleStyle(MonoToggleStyle())
         }
     }
 
