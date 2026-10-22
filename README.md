@@ -48,9 +48,14 @@ safe controls.
   kept on the iPhone so it's readable with the scooter off.
 - **Cruise control** setting to **turn it on automatically every time the phone
   connects**; lock asks for confirmation, unlock asks for the optional PIN.
-- **Black & white** design on a true-black background.
+- **Black & white** design on a true-black background, with **Liquid Glass
+  switches** for every on/off setting.
 - **Ride mode**: full-screen speedometer (refreshed about twice as often),
   hold-to-lock, screen kept awake.
+- **Developer options** (opt-in): a read-only raw-property explorer and an
+  experimental "mode X / performance" write. See
+  [`research/MODIFIABLE_OPTIONS.md`](research/MODIFIABLE_OPTIONS.md) for what the
+  scooter actually lets you change.
 
 The app does **not** flash firmware — that stays in the Python tooling / web UI
 below.

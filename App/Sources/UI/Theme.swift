@@ -63,7 +63,8 @@ struct MonoProminentButtonStyle: ButtonStyle {
     }
 }
 
-/// Black & white switch: white track + black knob when on, dim track + white knob when off.
+/// Black & white Liquid Glass switch: the track is a glass capsule that fills white
+/// when on; the knob is a solid pill (black on the white track, white on clear glass).
 struct MonoToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         MonoToggleBody(configuration: configuration)
@@ -78,12 +79,16 @@ struct MonoToggleStyle: ToggleStyle {
                 configuration.label
                 Spacer(minLength: 8)
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                    // Glass track; a white fill rides on top when on so the state
+                    // still reads clearly in the monochrome theme.
                     Capsule()
-                        .fill(configuration.isOn ? Color.white : Color.white.opacity(0.16))
+                        .fill(configuration.isOn ? Color.white : Color.clear)
                         .frame(width: 52, height: 32)
+                        .glassEffect(.regular.interactive(), in: .capsule)
                     Circle()
                         .fill(configuration.isOn ? Color.black : Color.white)
                         .frame(width: 26, height: 26)
+                        .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
                         .padding(3)
                 }
                 .opacity(isEnabled ? 1 : 0.4)

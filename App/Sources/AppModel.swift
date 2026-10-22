@@ -33,6 +33,18 @@ struct EventLine: Identifiable, Equatable {
     let message: String
 }
 
+/// One result from the developer raw-property explorer (read-only).
+struct ProbeReading: Identifiable, Equatable {
+    let id: Int
+    let time: String
+    let key: String
+    let label: String
+    let type: String
+    let status: Int
+    let rawHex: String
+    let text: String
+}
+
 /// Where the Xiaomi identity check (2FA) stands.
 struct VerificationState: Equatable {
     enum Status: Equatable {
@@ -100,6 +112,10 @@ final class AppModel: ObservableObject {
     // Settings
     @Published var autoConnect: Bool { didSet { UserDefaults.standard.set(autoConnect, forKey: AppModel.autoConnectKey) } }
     @Published var autoCruise: Bool { didSet { UserDefaults.standard.set(autoCruise, forKey: AppModel.autoCruiseKey) } }
+    /// Opt-in developer tools: raw property explorer + experimental writes.
+    @Published var developerMode: Bool { didSet { UserDefaults.standard.set(developerMode, forKey: AppModel.developerModeKey) } }
+    /// Read-only results from the developer raw-property explorer, newest first.
+    @Published private(set) var probeLog: [ProbeReading] = []
 
     // Profiles + pending key
     @Published var profiles: [ScooterProfile] = []
@@ -117,6 +133,9 @@ final class AppModel: ObservableObject {
     private var unitMult = 1.0
     private var eventSeq = 0
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
+    /// Ad-hoc reads queued by the developer explorer, served by the poll loop.
+    private var pendingProbes: [(Int, Int)] = []
+    private var probeSeq = 0
     /// Spec type each property reported on read — SETs reuse it.
     private var tcodes: [String: Int] = [:]
     private var refreshAll = false
@@ -132,6 +151,7 @@ final class AppModel: ObservableObject {
     private let pinKey = "solta5.pin.sha256"
     private static let autoConnectKey = "solta5.autoConnect"
     private static let autoCruiseKey = "solta5.autoCruise"
+    private static let developerModeKey = "solta5.developerMode"
 
     /// Read first after login: everything the home screen shows.
     private static let priorityKeys: [(Int, Int)] = [
@@ -148,6 +168,7 @@ final class AppModel: ObservableObject {
         let defaults = UserDefaults.standard
         autoConnect = defaults.object(forKey: AppModel.autoConnectKey) as? Bool ?? true
         autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
+        developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
         loadProfiles()
         restoreCloudSession()
         cloud.onLog = { [weak self] line in
@@ -562,6 +583,7 @@ final class AppModel: ObservableObject {
         pollTask = nil
         spec = nil
         pendingSets.removeAll()
+        pendingProbes.removeAll()
         pendingValues.removeAll()
         busyKeys.removeAll()
         setRideMode(false)
@@ -635,6 +657,7 @@ final class AppModel: ObservableObject {
         for (s, p) in list {
             guard alive(gen) else { return false }
             await applyPendingSets(spec)
+            await applyPendingProbes(spec)
             await readOne(spec, s, p)
             await sleep(gap)
         }
@@ -661,6 +684,7 @@ final class AppModel: ObservableObject {
             for (s, p) in (riding ? AppModel.rideRotation : live) {
                 guard alive(gen) else { return }
                 await applyPendingSets(spec)
+                await applyPendingProbes(spec)
                 await readOne(spec, s, p)
                 await sleep(riding ? 150 : 250)
                 step += 1
@@ -689,7 +713,11 @@ final class AppModel: ObservableObject {
             let idleUntil = Date().addingTimeInterval(1.0)
             while Date() < idleUntil && !rideMode {
                 guard alive(gen) else { return }
-                if !pendingSets.isEmpty { await applyPendingSets(spec); break }
+                if !pendingSets.isEmpty || !pendingProbes.isEmpty {
+                    await applyPendingSets(spec)
+                    await applyPendingProbes(spec)
+                    break
+                }
                 await sleep(100)
             }
         }
@@ -836,6 +864,70 @@ final class AppModel: ObservableObject {
             addEvent("\(label): error \(error)")
             controlMessage = "Could not change \(label.lowercased()): \(error)"
         }
+    }
+
+    // MARK: - Developer tools (opt-in)
+
+    /// Queue a read-only read of any property for the raw explorer.
+    func probe(siid: Int, piid: Int) {
+        guard developerMode, phase == .ready, siid > 0, piid > 0 else { return }
+        pendingProbes.removeAll { $0.0 == siid && $0.1 == piid }
+        pendingProbes.append((siid, piid))
+    }
+
+    private func applyPendingProbes(_ spec: SpecClient) async {
+        while !pendingProbes.isEmpty, spec === self.spec {
+            let (s, p) = pendingProbes.removeFirst()
+            await readProbe(spec, s, p)
+        }
+    }
+
+    /// Read one property and record it in `probeLog` (secrets stay masked by `format`).
+    private func readProbe(_ spec: SpecClient, _ siid: Int, _ piid: Int) async {
+        let key = "\(siid).\(piid)"
+        let time = AppModel.clock.string(from: Date())
+        probeSeq += 1
+        let reading: ProbeReading
+        do {
+            let obj = try await spec.get(siid: siid, piid: piid)
+            guard spec === self.spec else { return }
+            let fmt = obj.map { Catalog.format(siid: siid, piid: piid, tcode: $0.tcode, value: $0.value ?? [], unitMult: unitMult) }
+            let status = obj?.status ?? -1
+            let rawHex = obj?.value.map { Bytes.hex($0) } ?? ""
+            let text: String
+            if let obj = obj {
+                text = obj.status == 0 ? (fmt?.text ?? "") : "error 0x\(String(obj.status, radix: 16))"
+            } else {
+                text = "no answer"
+            }
+            reading = ProbeReading(id: probeSeq, time: time, key: key,
+                                   label: Catalog.labels[key] ?? (fmt?.label ?? key),
+                                   type: fmt?.type ?? "?", status: status, rawHex: rawHex, text: text)
+            // A successful read of a known property also refreshes the normal table.
+            if let obj = obj, obj.status == 0, let fmt = fmt, properties[key] != fmt { properties[key] = fmt }
+        } catch {
+            reading = ProbeReading(id: probeSeq, time: time, key: key, label: Catalog.labels[key] ?? key,
+                                   type: "?", status: -1, rawHex: "", text: "\(error)")
+        }
+        probeLog.insert(reading, at: 0)
+        if probeLog.count > 60 { probeLog.removeLast(probeLog.count - 60) }
+    }
+
+    /// Developer-only write that bypasses the writable allow-list. Still reports
+    /// accepted / refused through the normal `performSet` path, so a rejection is harmless.
+    func experimentalSet(siid: Int, piid: Int, value: Int) {
+        guard developerMode, phase == .ready, siid > 0, piid > 0 else { return }
+        let key = "\(siid).\(piid)"
+        enqueue(key: key, typeCode: tcodes[key] ?? Catalog.writable[key]?.type ?? 1, value: value)
+    }
+
+    /// Experimental: ask the controller for riding mode X (4) — the unreleased
+    /// "performance" mode the official app never sends. The scooter may just refuse.
+    func tryPerformanceMode() {
+        guard developerMode, phase == .ready else { return }
+        if isMoving { controlMessage = "Stop the scooter to change the speed mode."; return }
+        addEvent("Experimental: requesting riding mode X (4)")
+        experimentalSet(siid: 1, piid: 1, value: 4)
     }
 
     // MARK: - Snapshot (offline view of the scooter)

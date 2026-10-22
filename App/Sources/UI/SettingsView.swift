@@ -23,6 +23,7 @@ struct SettingsView: View {
                 accountSection
                 if !model.profiles.isEmpty { scootersSection }
                 diagnosticsSection
+                developerSection
                 aboutSection
             }
             .scrollContentBackground(.hidden)
@@ -142,6 +143,28 @@ struct SettingsView: View {
             } label: {
                 RowLabel(title: "Sign-in log", subtitle: "Xiaomi sign-in steps — no passwords or codes", icon: "doc.text.magnifyingglass")
             }
+        }
+    }
+
+    private var developerSection: some View {
+        Section {
+            Toggle(isOn: $model.developerMode) {
+                RowLabel(title: "Developer options",
+                         subtitle: "Raw property explorer and experimental, unofficial writes.",
+                         icon: "hammer")
+            }
+            .toggleStyle(MonoToggleStyle())
+            if model.developerMode {
+                NavigationLink {
+                    DeveloperView()
+                } label: {
+                    RowLabel(title: "Developer tools", subtitle: "Read any value · try hidden modes", icon: "terminal")
+                }
+            }
+        } header: {
+            Text("Developer")
+        } footer: {
+            Text("For tinkering with your own scooter. Reads are safe; experimental writes may be refused by the scooter.")
         }
     }
 

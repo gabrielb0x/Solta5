@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.4.0] — 2026-10-22
+
+### New
+- **Liquid Glass switches**: every on/off setting now uses a glass switch — a
+  translucent glass track that fills white when on — to match the glass controls
+  and tab bar.
+- **Developer options** (opt-in, in Settings): a **raw property explorer** that
+  reads any `siid.piid` live (read-only, secrets stay hidden), and an
+  **experimental "Try mode X / Performance"** button that sends the unreleased
+  riding mode 4 the official app never sends (the scooter may simply refuse —
+  that's harmless).
+
+### Changed
+- **Much faster connection.** The secure-login handshake used to wait out fixed
+  "silence" windows — about 7–8 seconds of dead time on every connect. It now
+  continues the instant each expected packet arrives, so connecting is several
+  seconds quicker with no change to the protocol.
+
+### Notes
+- Research confirms Solta5 already exposes **every officially-writable setting**;
+  there is no untapped set of standard toggles. Service `5.x` and a few other
+  properties are unsupported on this firmware. Raising the built-in ~25 km/h
+  speed cap would need a firmware/NVM write, which Solta5 never does.
+
 ## [1.3.0] — 2026-10-18
 
 ### New
