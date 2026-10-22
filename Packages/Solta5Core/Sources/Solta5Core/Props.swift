@@ -69,7 +69,7 @@ public enum Catalog {
     public struct Writable { public let type: Int; public let confirm: String?; public let values: [Int]? }
 
     public static let writable: [String: Writable] = [
-        // Speed mode: only the three released modes (P/D/S), verified live by SET + read-back.
+        // Speed mode P/D/S plus the reserved X (4), all confirmed accepted on-device.
         "1.1": Writable(type: 1, confirm: nil, values: RidingMode.allCases.map { $0.rawValue }),
         "2.2": Writable(type: 0, confirm: "Lock / unlock the scooter?", values: nil),
         "2.3": Writable(type: 0, confirm: nil, values: nil),
@@ -184,12 +184,14 @@ public enum Catalog {
     }
 }
 
-/// Speed modes of property 1.1. The firmware also knows 4 ("X"), which Xiaomi never
-/// released — the app displays it if the scooter reports it but never sets it.
+/// Speed modes of property 1.1. "X" (4) is the reserved mode Xiaomi never shipped;
+/// it was confirmed on-device to be accepted and to cap the scooter at ~10 km/h, so
+/// the app now offers it as a selectable (limited) mode.
 public enum RidingMode: Int, CaseIterable, Identifiable {
     case walk = 11
     case standard = 2
     case sport = 3
+    case limited = 4
 
     public var id: Int { rawValue }
 
@@ -198,6 +200,7 @@ public enum RidingMode: Int, CaseIterable, Identifiable {
         case .walk: return "P"
         case .standard: return "D"
         case .sport: return "S"
+        case .limited: return "X"
         }
     }
 
@@ -206,12 +209,12 @@ public enum RidingMode: Int, CaseIterable, Identifiable {
         case .walk: return "Walk"
         case .standard: return "Standard"
         case .sport: return "Sport"
+        case .limited: return "Limited"
         }
     }
 
-    /// Letter for any raw value the scooter reports, including the unreleased 4.
+    /// Letter for any raw value the scooter reports.
     public static func letter(raw: Int) -> String? {
-        if let mode = RidingMode(rawValue: raw) { return mode.letter }
-        return raw == 4 ? "X" : nil
+        RidingMode(rawValue: raw)?.letter
     }
 }

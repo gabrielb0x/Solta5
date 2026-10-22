@@ -178,7 +178,7 @@ struct ControlTile: View {
     }
 }
 
-/// P / D / S speed-mode switch on a Liquid Glass capsule.
+/// P / D / S / X speed-mode switch on a Liquid Glass capsule.
 struct ModeSelector: View {
     let current: Int?
     var enabled = true

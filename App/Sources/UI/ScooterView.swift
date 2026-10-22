@@ -169,7 +169,7 @@ private struct RidingSection: View {
         } header: {
             Text("Riding")
         } footer: {
-            Text("Speed mode (P / D / S) is on the Home tab — it can only change while you're standing still.")
+            Text("Speed mode (P / D / S / X) is on the Home tab. X is a reserved mode that limits the scooter to ~10 km/h. Settings can be changed while riding.")
         }
     }
 }

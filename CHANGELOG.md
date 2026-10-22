@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.6.0] — 2026-10-22
+
+### New
+- **Mode X is now a real, selectable speed mode** (P / D / S / X). Confirmed
+  on-device: X is the reserved mode that caps the scooter at ~10 km/h. You can pick
+  it from the Home tab and from the ride screen.
+- **No "stop to change" restriction.** Any setting — including the speed mode — can
+  now be changed **while riding**. The scooter still decides whether to accept it.
+- **Speed mode is tappable on the full-screen ride view**, so you can switch
+  P/D/S/X mid-ride.
+
+### Notes
+- This is the ceiling of what's changeable over Bluetooth. **Kick-start speed and a
+  stronger acceleration are NOT Bluetooth settings** — they live in the motor
+  controller's calibration (NVM), which the MIoT protocol doesn't expose. Changing
+  them means flashing patched MCU firmware (brick risk), done from the Pi tooling,
+  not the app. See `research/MODIFIABLE_OPTIONS.md`.
+
 ## [1.5.1] — 2026-10-22
 
 ### Fixed

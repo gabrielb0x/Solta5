@@ -84,13 +84,13 @@ final class SpecPropsTests: XCTestCase {
     }
 
     func testRidingModes() {
-        XCTAssertEqual(RidingMode.allCases.map { $0.rawValue }, [11, 2, 3])
-        XCTAssertEqual(Catalog.writable["1.1"]?.values, [11, 2, 3])
+        XCTAssertEqual(RidingMode.allCases.map { $0.rawValue }, [11, 2, 3, 4])
+        XCTAssertEqual(Catalog.writable["1.1"]?.values, [11, 2, 3, 4])
         XCTAssertEqual(RidingMode.letter(raw: 11), "P")
         XCTAssertEqual(RidingMode.letter(raw: 3), "S")
         XCTAssertEqual(RidingMode.letter(raw: 4), "X")
         XCTAssertNil(RidingMode.letter(raw: 7))
-        XCTAssertFalse(Catalog.writable["1.1"]?.values?.contains(4) ?? true)
+        XCTAssertTrue(Catalog.writable["1.1"]?.values?.contains(4) ?? false)
     }
 
     func testRideRecordsNumbers() {

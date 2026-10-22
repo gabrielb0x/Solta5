@@ -83,23 +83,26 @@ struct RideModeView: View {
         .accessibilityLabel("Speed")
     }
 
-    /// Current speed mode, read-only here: it changes only while standing still.
+    /// Speed mode — tappable here too, so it can be switched mid-ride.
     private var modeStrip: some View {
         let current = model.intValue(AppModel.modeKey)
         return HStack(spacing: 18) {
             ForEach(RidingMode.allCases) { mode in
-                Text(mode.letter)
-                    .font(.system(.title3, design: .rounded).weight(.heavy))
-                    .foregroundStyle(current == mode.rawValue ? Color.black : Theme.dim)
-                    .frame(width: 40, height: 40)
-                    .background {
-                        if current == mode.rawValue { Circle().fill(Color.white) }
-                    }
+                Button { model.set(AppModel.modeKey, to: mode.rawValue) } label: {
+                    Text(mode.letter)
+                        .font(.system(.title3, design: .rounded).weight(.heavy))
+                        .foregroundStyle(current == mode.rawValue ? Color.black : Theme.dim)
+                        .frame(width: 40, height: 40)
+                        .background { if current == mode.rawValue { Circle().fill(Color.white) } }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(mode.title) mode")
+                .accessibilityAddTraits(current == mode.rawValue ? .isSelected : [])
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Speed mode")
-        .accessibilityValue(current.flatMap { RidingMode(rawValue: $0)?.title } ?? "Unknown")
+        .disabled(current == nil)
+        .sensoryFeedback(.selection, trigger: current)
     }
 
     private var stats: some View {

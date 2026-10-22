@@ -220,7 +220,7 @@ struct CruiseCard: View {
     }
 }
 
-/// P / D / S — only while standing still.
+/// P / D / S / X — changeable any time, including while riding.
 private struct ModeCard: View {
     @EnvironmentObject var model: AppModel
 
@@ -232,15 +232,13 @@ private struct ModeCard: View {
                 Spacer()
                 if busy {
                     ProgressView().controlSize(.small)
-                } else if model.isMoving {
-                    Text("Stop to change").font(.caption).foregroundStyle(Theme.dim)
                 } else if model.intValue(AppModel.modeKey) == 4 {
-                    Text("X mode").font(.caption).foregroundStyle(Theme.dim)
+                    Text("X · limited mode").font(.caption).foregroundStyle(Theme.dim)
                 }
             }
             .padding(.horizontal, 4)
             ModeSelector(current: model.intValue(AppModel.modeKey),
-                         enabled: !model.isMoving && model.intValue(AppModel.modeKey) != nil) { mode in
+                         enabled: model.intValue(AppModel.modeKey) != nil) { mode in
                 model.set(AppModel.modeKey, to: mode.rawValue)
             }
         }

@@ -22,7 +22,6 @@ struct DeveloperView: View {
         Form {
             introSection
             if model.deviceInfo != nil { hardwareSection }
-            performanceSection
             experimentalSection
             resetSection
             explorerSection
@@ -55,36 +54,6 @@ struct DeveloperView: View {
             if let v = model.deviceInfo?.chip { LabeledContent("Bluetooth chip", value: v) }
             if let v = model.deviceInfo?.bleVersion { LabeledContent("BLE firmware", value: v) }
             if let v = model.deviceInfo?.mcuVersion { LabeledContent("MCU firmware", value: v) }
-        }
-    }
-
-    // MARK: - Experimental performance mode
-
-    private var performanceSection: some View {
-        Section {
-            let current = model.intValue(AppModel.modeKey)
-            let modeText = current.flatMap { raw in RidingMode.letter(raw: raw).map { "\($0) (raw \(raw))" } } ?? "—"
-            LabeledContent("Current mode") {
-                Text(modeText).foregroundStyle(Theme.dim)
-            }
-            Button {
-                model.tryPerformanceMode()
-            } label: {
-                HStack {
-                    RowLabel(title: "Try mode X / Performance",
-                             subtitle: "Sends riding mode 4. Stop the scooter first.",
-                             icon: "bolt.trianglebadge.exclamationmark",
-                             busy: model.busyKeys.contains(AppModel.modeKey))
-                    Spacer()
-                    Image(systemName: "paperplane.fill").foregroundStyle(Theme.dim)
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .disabled(!live || model.isMoving)
-        } header: {
-            Text("Experimental write")
-        } footer: {
-            Text("Mode 4 (X) is defined in the firmware but Xiaomi never released it, and it isn't confirmed on this scooter — it may be rejected (harmless). The built-in ~25 km/h ceiling can't be raised without a firmware/NVM write, which Solta5 never does.")
         }
     }
 

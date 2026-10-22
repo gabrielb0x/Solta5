@@ -862,10 +862,8 @@ final class AppModel: ObservableObject {
     func set(_ key: String, to value: Int) {
         guard phase == .ready, key != AppModel.lockKey, Catalog.isWritable(key), let w = Catalog.writable[key] else { return }
         if let allowed = w.values, !allowed.contains(value) { return }
-        if key == AppModel.modeKey && isMoving {
-            controlMessage = "Stop the scooter to change the speed mode."
-            return
-        }
+        // No while-riding restriction: any setting (including the speed mode) can be
+        // changed in motion. The scooter still decides whether to accept it.
         if intValue(key) == value && !busyKeys.contains(key) { return }
         enqueue(key: key, typeCode: tcodes[key] ?? w.type, value: value)
     }
@@ -1015,15 +1013,6 @@ final class AppModel: ObservableObject {
         guard developerMode, phase == .ready else { return }
         addEvent("Experimental: restoring scooter settings (4.6)")
         experimentalSet(siid: 4, piid: 6, value: 1)
-    }
-
-    /// Experimental: ask the controller for riding mode X (4) — the unreleased
-    /// "performance" mode the official app never sends. The scooter may just refuse.
-    func tryPerformanceMode() {
-        guard developerMode, phase == .ready else { return }
-        if isMoving { controlMessage = "Stop the scooter to change the speed mode."; return }
-        addEvent("Experimental: requesting riding mode X (4)")
-        experimentalSet(siid: 1, piid: 1, value: 4)
     }
 
     // MARK: - Snapshot (offline view of the scooter)

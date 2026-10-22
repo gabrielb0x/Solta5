@@ -40,14 +40,29 @@ channel (GET op=2 / SET op=0). The writable set was recovered by parsing every
   lock-alarm, 3.7 tyre) are read-only in practice; writing them is unverified and
   risky, so the app leaves them read-only. The developer explorer can *read* them.
 
-## The one hidden write: riding mode X (4)
+## Riding mode X (4) — CONFIRMED on-device, ~10 km/h cap
 
-`1.1 RIDING_MODE` values: `11`=P(walk), `2`=D, `3`=S, **`4`=X (PERFORMANCE,
-reserved/unreleased)** (REPORT §71.1, §1156). The official app never sends 4, and
-the live sweep only ever observed `{2, 3, 0x0B}` on this scooter (§34.2), so 4 is
-**unconfirmed** here — the controller may reject it. A rejected SET just returns a
-status error (harmless). Exposed in the app under Settings → Developer → "Try mode
-X / Performance" so it is an informed, opt-in choice.
+`1.1 RIDING_MODE` values: `11`=P(walk), `2`=D, `3`=S, **`4`=X**. The research had
+only ever observed `{2, 3, 0x0B}` on this scooter (§34.2) and X was unconfirmed —
+but the **owner tested it: mode 4 is accepted and caps the scooter at ~10 km/h**
+(it is a limited mode, not a performance one). As of v1.6.0 X is a first-class
+selectable speed mode (P / D / S / X) and all four are in `Catalog.writable["1.1"]`.
+
+## Kick-start speed & acceleration — NOT over BLE (motor controller / NVM)
+
+Requested: lower the kick-to-start speed (ideally < 5 km/h) and a stronger
+acceleration. Neither is a MIoT property — there is no siid.piid for them. They
+live in the MCU's motor control:
+- **Acceleration / power** = the current-reference `u16[RAM+0x224]`, driven by the
+  throttle PID inside the MCU (REPORT §73.14/§73.15). Written by the MCU's own
+  upstream, not by the phone.
+- **Speed targets per mode / kick-start threshold** = MCU constants + NVM
+  calibration (REPORT §69/§71). The speed cap is `u16@0x326` (§71.5).
+
+To change these you must **flash patched MCU firmware** (the project's
+`research/custom_mcu/patched_mi5pro_firmware.bin` + `ble_flash_patched.py`, which
+uploads over the BLE DFU channel) or write NVM over UART. That is firmware flashing
+— brick risk — and is done from the Pi tooling, never from the app.
 
 ## Other reachable surfaces now used by the app (v1.5.0)
 
