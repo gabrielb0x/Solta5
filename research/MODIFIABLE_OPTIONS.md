@@ -59,10 +59,23 @@ live in the MCU's motor control:
 - **Speed targets per mode / kick-start threshold** = MCU constants + NVM
   calibration (REPORT §69/§71). The speed cap is `u16@0x326` (§71.5).
 
-To change these you must **flash patched MCU firmware** (the project's
-`research/custom_mcu/patched_mi5pro_firmware.bin` + `ble_flash_patched.py`, which
-uploads over the BLE DFU channel) or write NVM over UART. That is firmware flashing
-— brick risk — and is done from the Pi tooling, never from the app.
+Changing these needs **patched MCU firmware**, and there is **no wireless path**:
+- The MCU OTA is **Mijia/RSA-signed**. A patched image is **rejected by
+  `switchFirmware` (status 6, observed)** — `docs/DFU.md` §2: *"Патч невозможен —
+  образ подписан"*. So `ble_flash_patched.py` cannot actually land a patched image;
+  the BLE OTA only accepts official signed firmware. (`patched_mi5pro_firmware.bin`
+  was a patch experiment; the signature wall blocks the commit.)
+- Unsigned/raw images can only be written over **SWD (wired ST-Link)** on the GD32
+  MCU's debug pins — *"Даунгрейд через DFU невозможен — только SWD"* (`docs/DFU.md`).
+  That means physically opening the scooter.
+- The GD32 very likely has **RDP (readout protection) enabled** (it was on the
+  4 Pro). If so, an SWD write needs an unlock that **mass-erases the flash**, and
+  RDP also blocks dumping the raw image — so no clean base to patch and no restore.
+  Likely a hard wall, with irrecoverable brick risk.
+
+**Bottom line: speed cap / acceleration / kick-start are NOT reachable over BLE or
+from the Pi at all.** They require physical SWD hardware work that RDP probably
+blocks. The BLE/app surface is the real ceiling.
 
 ## Other reachable surfaces now used by the app (v1.5.0)
 
