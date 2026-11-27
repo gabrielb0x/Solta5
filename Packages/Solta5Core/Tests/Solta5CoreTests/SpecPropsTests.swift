@@ -51,6 +51,36 @@ final class SpecPropsTests: XCTestCase {
         XCTAssertEqual(f.text, "91 %")
     }
 
+    func testBatteryAcceptsZeroAndRejectsNonPercentageValues() {
+        XCTAssertEqual(Catalog.format(siid: 1, piid: 2, tcode: 1, value: [0]).num, 0)
+        XCTAssertEqual(Catalog.format(siid: 1, piid: 2, tcode: 1, value: [100]).num, 100)
+        XCTAssertNil(Catalog.format(siid: 1, piid: 2, tcode: 1, value: [255]).num)
+        XCTAssertNil(Catalog.format(siid: 1, piid: 2, tcode: 0, value: [1]).num)
+        XCTAssertNil(Catalog.format(siid: 1, piid: 2, tcode: 3, value: [90]).num)
+        XCTAssertNil(Catalog.format(siid: 1, piid: 2, tcode: 3, value: Bytes.u16le(9700)).num)
+    }
+
+    func testElectricalFieldsUseHundredthsAndPreserveCurrentDirection() throws {
+        func reading(_ piid: Int, _ wireValue: Float) throws -> Double {
+            let bytes = Bytes.u32le(wireValue.bitPattern)
+            return try XCTUnwrap(Catalog.format(siid: 1, piid: piid, tcode: 9, value: bytes).num)
+        }
+        XCTAssertEqual(try reading(4, 5344), 53.44, accuracy: 0.00001)
+        XCTAssertEqual(try reading(5, -125), -1.25, accuracy: 0.00001)
+        XCTAssertEqual(try reading(6, 6680), 66.80, accuracy: 0.00001)
+        XCTAssertEqual(try reading(5, 1), 0.01, accuracy: 0.00001)
+        XCTAssertEqual(try reading(6, 53), 0.53, accuracy: 0.00001)
+    }
+
+    func testUnsolicitedReportHasNoStatusAndRejectsTruncatedValues() {
+        let push = hx("1520 3700 04 02 010200 0110 5a 010500 0490 0000fac2".replacingOccurrences(of: " ", with: ""))
+        let properties = Spec.parsePush(push)
+        XCTAssertEqual(properties.map(\.piid), [2, 5])
+        XCTAssertEqual(properties.first?.value, [90])
+        XCTAssertEqual(Spec.decodeValue(tcode: properties.last?.tcode, properties.last?.value), .double(-125))
+        XCTAssertTrue(Spec.parsePush(Array(push.dropLast())).isEmpty)
+    }
+
     func testFormatSpeed() {
         // 0x012c = 300 raw -> 3.00 km/h
         let f = Catalog.format(siid: 2, piid: 1, tcode: 3, value: hx("2c01"))

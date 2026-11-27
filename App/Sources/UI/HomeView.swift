@@ -9,13 +9,17 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    content
+                GlassEffectContainer(spacing: 8) {
+                    VStack(spacing: 14) {
+                        content
+                    }
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
+                    .animation(.easeInOut(duration: 0.3), value: model.phase)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
-                .animation(.easeInOut(duration: 0.3), value: model.phase)
             }
             .background(Theme.background)
             .navigationTitle(navTitle)
@@ -64,15 +68,25 @@ struct HomeView: View {
 
 private struct DashboardSection: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
     @State private var confirmLock: Bool?
     @State private var askPin = false
 
     var body: some View {
         VStack(spacing: 14) {
-            HeroCard()
             if let fault = model.num("1.8"), fault != 0 {
                 FaultBanner(code: Int(fault))
             }
+            HeroCard()
+            if appearance.dashboardPower || appearance.dashboardElectrical || appearance.dashboardHeating {
+                LivePowerCard(
+                    live: model.liveTelemetry,
+                    showsPower: appearance.dashboardPower,
+                    showsElectrical: appearance.dashboardElectrical,
+                    showsHeating: appearance.dashboardHeating
+                )
+            }
+            if appearance.dashboardTrip { RideSummaryCard() }
             CruiseCard()
             ModeCard()
             HStack(spacing: 12) {
@@ -96,54 +110,52 @@ private struct DashboardSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .card(14)
             }
-            LiveMetrics()
         }
         .modifier(LockGuard(model: model, confirmLock: $confirmLock, askPin: $askPin))
     }
 }
 
-/// Battery ring + range, with the scooter's state as chips.
 private struct HeroCard: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        HStack(alignment: .center, spacing: 18) {
-            BatteryRing(pct: model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0, size: 118, lineWidth: 11)
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Range").font(.caption).foregroundStyle(Theme.dim)
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(Fmt.num(model.num("1.7")))
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                        Text(model.distanceUnit).font(.subheadline).foregroundStyle(Theme.dim)
-                    }
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return VStack(alignment: .leading, spacing: 16) {
+            layout {
+                VStack(alignment: .leading, spacing: 10) {
+                    LiveSpeedValue(live: model.liveTelemetry, unit: model.speedUnit)
+                    MetricTile(title: "Range", value: Fmt.num(model.num("1.7")), unit: model.distanceUnit)
                 }
-                chips
+                DashboardBattery(charge: model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0)
             }
-            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { chips }
+                VStack(alignment: .leading, spacing: 6) { chips }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .card()
     }
 
+    @ViewBuilder
     private var chips: some View {
-        HStack(spacing: 6) {
-            if let raw = model.intValue(AppModel.modeKey), let letter = RidingMode.letter(raw: raw) {
-                Chip(text: letter, kind: .strong)
-            }
-            if model.isLocked == true {
-                Chip(text: "Locked", kind: .warn, icon: "lock.fill")
-            } else if model.isMoving {
-                Chip(text: "Riding", icon: "figure.outdoor.cycle")
-            } else {
-                Chip(text: "Live", icon: "dot.radiowaves.left.and.right")
-            }
+        if let raw = model.intValue(AppModel.modeKey), let letter = RidingMode.letter(raw: raw) {
+            Chip(text: letter, kind: .strong)
+        }
+        if model.isLocked == true {
+            Chip(text: "Locked", kind: .warn, icon: "lock.fill")
+        } else if model.isMoving {
+            Chip(text: "Riding", icon: "figure.outdoor.cycle")
+        } else {
+            Chip(text: "Connected", icon: "dot.radiowaves.left.and.right")
         }
     }
 }
 
-private struct FaultBanner: View {
+struct FaultBanner: View {
     let code: Int
 
     var body: some View {
@@ -158,7 +170,7 @@ private struct FaultBanner: View {
         }
         .foregroundStyle(Color.white)
         .padding(16)
-        .background(Theme.bad.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .glassEffect(.regular.tint(Theme.bad.opacity(0.5)), in: .rect(cornerRadius: Theme.cardRadius))
     }
 }
 
@@ -203,7 +215,7 @@ struct CruiseCard: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: shape)
+        .appGlass(in: shape, interactive: true)
         .disabled(on == nil)
         .animation(.easeInOut(duration: 0.25), value: active)
         .sensoryFeedback(.selection, trigger: active)
@@ -246,22 +258,19 @@ private struct ModeCard: View {
     }
 }
 
-private struct LiveMetrics: View {
+private struct RideSummaryCard: View {
     @EnvironmentObject var model: AppModel
-    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            GroupTitle(title: "Live", detail: "Updated \(model.lastUpdate)")
-            LazyVGrid(columns: columns, spacing: 10) {
-                MetricTile(title: "Speed", value: Fmt.num(model.num("2.1")), unit: model.speedUnit)
-                MetricTile(title: "Power", value: Fmt.whole(model.num("1.6")), unit: "W")
-                MetricTile(title: "Trip", value: Fmt.num(model.num("1.9")), unit: model.distanceUnit)
-                MetricTile(title: "Voltage", value: Fmt.num(model.num("1.4")), unit: "V")
-                MetricTile(title: "Current", value: Fmt.num(model.num("1.5")), unit: "A")
-                MetricTile(title: "Ride time", value: model.properties["2.8"]?.text ?? "—")
-            }
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            MetricTile(title: "Trip", value: Fmt.num(model.num("1.9")), unit: model.distanceUnit)
+            MetricTile(title: "Ride time", value: model.properties["2.8"]?.text ?? "—")
         }
+        .card()
     }
 }
 
@@ -356,7 +365,7 @@ private struct ScooterStatusCard: View {
         let unit = snap.imperial ? "mi" : "km"
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                snapshotItem("Battery", snap.battery.map { "\(Int($0.rounded()))%" } ?? "—")
+                snapshotItem("Battery", Fmt.percent(snap.battery))
                 snapshotItem("Range", snap.range.map { "\(Fmt.num($0)) \(unit)" } ?? "—")
                 snapshotItem("Odometer", snap.odometer.map { "\(Fmt.whole($0)) \(unit)" } ?? "—")
             }
@@ -466,7 +475,7 @@ private struct OnboardingSection: View {
                 Image(systemName: "scooter")
                     .font(.system(size: 34, weight: .semibold))
                     .frame(width: 64, height: 64)
-                    .glassEffect(.regular, in: .circle)
+                    .appGlass(in: Circle())
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Add your scooter").font(.title2.weight(.bold))
                     Text("Solta5 needs your scooter's Bluetooth key once. It comes from your Xiaomi account — after that, the app connects by itself.")

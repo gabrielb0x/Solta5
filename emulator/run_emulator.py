@@ -214,6 +214,7 @@ async def scenario_push():
     print("=" * 60)
     import dreame_flasher as df
     import spec_read as sr
+    from spec_listen import parse_props
     dev = DEVICE["obj"]
     ltmk = _load_ltmk()
     t = da.Transport(da.MAC_DEFAULT)
@@ -247,10 +248,12 @@ async def scenario_push():
         payload = b"".join(parts[i] for i in sorted(parts))
         cnt = struct.unpack("<H", payload[:2])[0]
         pt = sr.dec_dev(sk, cnt, payload[2:])
-        lines = sr.parse_reply(pt)
-        for line in lines:
-            print("  " + line)
-        ok = any("IS_RIDING" in ln and "пусто" not in ln for ln in lines)
+        props, op = parse_props(pt)
+        for siid, piid, tcode, value, status in props:
+            if status == 0:
+                print("  " + sr.fmt_value(siid, piid, tcode, value))
+        ok = op == 4 and any((siid, piid, value, status) == (2, 7, b"\x02", 0)
+                             for siid, piid, _, value, status in props)
         print(f"РЕЗУЛЬТАТ: пуш IS_RIDING расшифрован настоящим spec_read.dec_dev "
               f"{'✅' if ok else '❌'}")
     finally:

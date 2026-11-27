@@ -17,7 +17,7 @@ public enum Spec {
         }
     }
 
-    public struct ParsedObject {
+    public struct ParsedObject: Sendable {
         public let siid: Int
         public let piid: Int
         public let status: Int
@@ -72,12 +72,31 @@ public enum Spec {
             let tl = Bytes.readU16le(pt, off + 5)
             let tcode = tl >> 12
             let vlen = tl & 0x0fff
-            let end = min(off + 7 + vlen, pt.count)
+            let end = off + 7 + vlen
+            guard end <= pt.count else { break }
             let value = Array(pt[(off + 7)..<end])
             off += 7 + vlen
             objects.append(ParsedObject(siid: siid, piid: piid, status: 0, tcode: tcode, value: value))
         }
         return (objects, op)
+    }
+
+    /// Firmware 0015 property report (op=4). Unlike GET replies, reports have no status word.
+    public static func parsePush(_ frame: [UInt8]) -> [ParsedObject] {
+        guard frame.count >= 6, frame[4] == 4 else { return [] }
+        var offset = 6
+        var properties: [ParsedObject] = []
+        for _ in 0..<Int(frame[5]) {
+            guard offset + 5 <= frame.count else { return [] }
+            let typeAndLength = Bytes.readU16le(frame, offset + 3)
+            let start = offset + 5
+            let end = start + (typeAndLength & 0x0fff)
+            guard end <= frame.count else { return [] }
+            properties.append(ParsedObject(siid: Int(frame[offset]), piid: Bytes.readU16le(frame, offset + 1),
+                                           status: 0, tcode: typeAndLength >> 12, value: Array(frame[start..<end])))
+            offset = end
+        }
+        return properties
     }
 
     /// SET ack: each object is ALWAYS exactly 5 bytes (siid+piid+status), even when
@@ -102,13 +121,15 @@ public enum Spec {
 
     public static func decodeValue(tcode: Int?, _ val: [UInt8]?) -> Decoded {
         guard let tcode = tcode, let val = val, !val.isEmpty else { return .none }
-        if tcode == 9 && val.count == 4 {
+        if tcode == 9 {
+            guard val.count == 4 else { return .none }
             let bits = Bytes.readU32le(val, 0)
             return .double(Double(Float(bitPattern: bits)))
         }
         if tcode == 10 {
             return .string(String(decoding: val, as: UTF8.self))
         }
+        guard val.count <= 8 else { return .none }
         let signed = (tcode == 2 || tcode == 4 || tcode == 6 || tcode == 8)
         var n: UInt64 = 0
         var i = val.count - 1

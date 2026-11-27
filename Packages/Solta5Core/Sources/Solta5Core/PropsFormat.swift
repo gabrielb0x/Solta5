@@ -213,6 +213,15 @@ extension Catalog {
         }
 
         let decoded = Spec.decodeValue(tcode: tcode, value)
+        if key == "1.2" {
+            // 5 Pro reports UINT8. Some fixtures and compatible devices use UINT16.
+            let isUnsigned = (tcode == 1 && value.count == 1) || (tcode == 3 && value.count == 2)
+            guard isUnsigned, case .int(let percent) = decoded, (0...100).contains(percent) else {
+                return FormattedProperty(key: key, siid: siid, piid: piid, name: name, label: label,
+                                         type: typeStr, secret: false, text: "unavailable", num: nil, rides: nil,
+                                         groups: groups, raw: asString(decoded))
+            }
+        }
         var num: Double?
         if let v = isNum(decoded) {
             if let (mul, unit) = units[name] {

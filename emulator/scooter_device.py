@@ -185,6 +185,7 @@ class ScooterDevice:
         # spec-канал (телеметрия 0x001a/0x001b)
         self.spec_re = ChannelReassembler()
         self.spec_dev_cnt = 0            # счётчик устройства (dev->app AES-CCM nonce)
+        self.spec_push_tid = 0
         self.spec_pending_frames = []    # готовые кадры ответа, ждут ready-ack приложения
 
         self.log(f"[dev] создан: BLE {ble_version}, MCU {mcu_version}")
@@ -426,6 +427,9 @@ class ScooterDevice:
         if len(data) < 3:
             return []
         seq = struct.unpack_from("<H", data, 0)[0]
+        if len(data) > 4 and seq == 0 and data[2] == PKT_SINGLE and data[3] == SPEC_CHANNEL:
+            ack = [(CH_SPEC_WRITE, struct.pack("<HBB", 0, PKT_SINGLE_ACK, 0))]
+            return self._reply_to_spec(data[4:], ack)
         if seq == 0 and data[2] == PKT_CTR:
             fc = struct.unpack_from("<H", data, 4)[0] if len(data) >= 6 else data[4]
             self.spec_re.start(data[3] if len(data) >= 4 else SPEC_CHANNEL, fc)
@@ -438,7 +442,9 @@ class ScooterDevice:
         payload = self.spec_re.assemble()
         self.spec_re.reset()
         out = [(CH_SPEC_WRITE, struct.pack("<HBB", 0, PKT_ACK, 0))]          # сообщение принято
+        return self._reply_to_spec(payload, out)
 
+    def _reply_to_spec(self, payload, out):
         try:
             app_cnt = struct.unpack_from("<H", payload, 0)[0]
             ct = payload[2:]
@@ -451,7 +457,8 @@ class ScooterDevice:
         objects = self._parse_spec_request(pt)
         if objects is None:
             return out
-        resp_pt = self._build_spec_response(objects)
+        tid = struct.unpack_from("<H", pt, 2)[0]
+        resp_pt = self._build_spec_response(objects, tid=tid)
         resp_ct = self._encrypt_spec_response(resp_pt)
         frames = [resp_ct[i:i + SPEC_FRAME_SIZE] for i in range(0, len(resp_ct), SPEC_FRAME_SIZE)] or [b""]
         self.spec_pending_frames = frames
@@ -475,7 +482,7 @@ class ScooterDevice:
             off += 5
         return objects
 
-    def _build_spec_response(self, objects):
+    def _build_spec_response(self, objects, tid=1):
         """Устройство обслуживает ТОЛЬКО первый объект в запросе (подтверждено снупом,
         см. docs/FACTS.md) — остальным, как и неизвестным siid/piid, ставит
         status=-4003 (multi-object/нет данных) и пустое значение."""
@@ -490,10 +497,11 @@ class ScooterDevice:
                     tcode = 10
                     vbytes = f"{self.ble_version}.{self.mcu_version}".encode()
                     status = 0
-            body += struct.pack("<BHHH", siid & 0xFF, piid & 0xFFFF, status & 0xFFFF,
-                                 ((tcode & 0xF) << 12) | len(vbytes)) + vbytes
+            body += struct.pack("<BHH", siid & 0xFF, piid & 0xFFFF, status & 0xFFFF)
+            if status == 0:
+                body += struct.pack("<H", ((tcode & 0xF) << 12) | len(vbytes)) + vbytes
         total = 6 + len(body)
-        return struct.pack("<HHBB", (total | 0x2000) & 0xFFFF, 1, 3, len(objects)) + body
+        return struct.pack("<HHBB", (total | 0x2000) & 0xFFFF, tid, 3, len(objects)) + body
 
     def _encrypt_spec_response(self, pt):
         self.spec_dev_cnt = (self.spec_dev_cnt + 1) & 0xFFFFFFFF
@@ -531,7 +539,10 @@ class ScooterDevice:
             return []
         tcode = SPEC_TELEMETRY.get((siid, piid), (0, 0))[0]
         SPEC_TELEMETRY[(siid, piid)] = (tcode, value)
-        resp_pt = self._build_spec_response([(siid, piid)])
+        vbytes = spec_encode_value(tcode, value)
+        body = struct.pack("<BHH", siid, piid, (tcode << 12) | len(vbytes)) + vbytes
+        self.spec_push_tid = (self.spec_push_tid + 1) & 0xFFFF
+        resp_pt = struct.pack("<HHBB", (6 + len(body)) | 0x2000, self.spec_push_tid, 4, 1) + body
         resp_ct = self._encrypt_spec_response(resp_pt)
         frames = [resp_ct[i:i + SPEC_FRAME_SIZE] for i in range(0, len(resp_ct), SPEC_FRAME_SIZE)] or [b""]
         self.spec_pending_frames = frames

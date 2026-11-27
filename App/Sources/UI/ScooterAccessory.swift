@@ -43,7 +43,7 @@ struct ScooterAccessory: View {
         case .connecting, .login:
             ProgressView().controlSize(.small)
         case .ready:
-            Image(systemName: batterySymbol)
+            Image(systemName: Theme.batterySymbol(model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0))
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.batteryColor(model.num("1.2")))
         default:
@@ -71,12 +71,9 @@ struct ScooterAccessory: View {
             Button { Task { await model.connect(profile: p) } } label: {
                 Text("Connect")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.white))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glassProminent)
+            .controlSize(.small)
         }
     }
 
@@ -101,7 +98,7 @@ struct ScooterAccessory: View {
     // MARK: - Text
 
     private var batteryText: String {
-        let pct = model.num("1.2").map { "\(Int($0.rounded()))%" } ?? "—"
+        let pct = Fmt.percent(model.num("1.2"))
         let range = model.num("1.7").map { "\(Fmt.num($0)) \(model.distanceUnit)" }
         return [pct, range].compactMap { $0 }.joined(separator: " · ")
     }
@@ -136,19 +133,9 @@ struct ScooterAccessory: View {
             if model.nearbyDevice(for: p) != nil { return "Nearby" }
             if model.phase == .error { return "Couldn't connect — will retry" }
             if let snap = p.snapshot, let battery = snap.battery {
-                return "Not in range · \(Int(battery.rounded()))% \(Fmt.ago(snap.updated))"
+                return "Not in range · \(Fmt.percent(battery)) \(Fmt.ago(snap.updated))"
             }
             return "Not in range"
         }
-    }
-
-    private var batterySymbol: String {
-        if (model.num("3.10") ?? 0) != 0 { return "battery.100percent.bolt" }
-        guard let p = model.num("1.2") else { return "battery.0percent" }
-        if p >= 88 { return "battery.100percent" }
-        if p >= 63 { return "battery.75percent" }
-        if p >= 38 { return "battery.50percent" }
-        if p >= 13 { return "battery.25percent" }
-        return "battery.0percent"
     }
 }

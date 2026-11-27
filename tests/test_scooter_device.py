@@ -3,6 +3,7 @@
 import struct
 
 import scooter_device as sd
+import spec_read as sr
 
 
 def test_ver_tuple_parses_dotted_and_underscore():
@@ -41,3 +42,21 @@ def test_spec_telemetry_and_subscribable_keys_are_consistent():
     assert (2, 7) in sd.SUBSCRIBABLE  # IS_RIDING — используется в сценарии 6
     for key in sd.SUBSCRIBABLE:
         assert isinstance(key, tuple) and len(key) == 2
+
+
+def test_compact_spec_read_replies_without_start_ack():
+    device = sd.ScooterDevice(bytes(range(32)), ble_version="2.7.0_0015", verbose=False)
+    device.session_key = bytes(range(64))
+    request = sr.build_frame([(1, 2)], tid=11, op=2)
+    single = bytes([0, 0, sd.PKT_SINGLE, sd.SPEC_CHANNEL]) + sr.enc_app(device.session_key, 0, request)
+    assert len(single) == 21
+
+    ack, header = device.on_write(sd.CH_SPEC_WRITE, single)
+    assert ack == (sd.CH_SPEC_WRITE, bytes([0, 0, sd.PKT_SINGLE_ACK, 0]))
+    assert header[0] == sd.CH_SPEC_NOTIFY
+    frames = device.on_write(sd.CH_SPEC_NOTIFY, bytes([0, 0, sd.PKT_ACK, 1]))
+    wire = b"".join(frame[2:] for _, frame in frames)
+    counter = struct.unpack_from("<H", wire)[0]
+    reply = sr.dec_dev(device.session_key, counter, wire[2:])
+    assert reply[2:6] == bytes([11, 0, 3, 1])
+    assert reply[-1] == 100

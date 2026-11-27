@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.0] — 2026-11-27
+
+### Live dashboard
+
+- The battery gauge uses the scooter's reported percentage. The dashboard also shows corrected battery watts, voltage and current, and estimates motor heat loss and temperature rise.
+- Speed, battery power and electrical readings refresh independently. Ride mode puts average speed and watts together, and shows when a reading is still pending or has become stale.
+- **Settings → Appearance & Display** adds 14 saved preferences, including accent, backdrop, glass, battery gauge, visible metrics and tab behavior. A live preview shows how the choices look.
+
+### Bluetooth
+
+- Due reads run as soon as the previous transaction completes. Live telemetry has priority and slow settings and trip reads use spare capacity. Notifications update their properties immediately and defer redundant reads.
+- Solta5 can send eligible GETs to BLE firmware `2.7.0_0015` in one 21-byte request when the link supports it. It falls back to the established fragmented request when necessary.
+- Transaction deadlines cover fragmented replies. Login advances as soon as the scooter confirms the final authentication stage.
+
 ## [1.6.0] — 2026-10-22
 
 ### New

@@ -3,12 +3,15 @@ import SwiftUI
 @main
 struct Solta5App: App {
     @StateObject private var model = AppModel()
+    @StateObject private var appearance = AppearanceStore()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(model)
-                .tint(Theme.accent)
+                .environmentObject(appearance)
+                .environment(\.appAppearance, appearance.options)
+                .tint(appearance.options.accent.color)
                 .preferredColorScheme(.dark)
         }
     }
@@ -18,6 +21,7 @@ struct Solta5App: App {
 /// with the scooter's live status riding above it as the bottom accessory.
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -34,8 +38,8 @@ struct RootView: View {
                 SettingsView()
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .modifier(ScooterAccessoryModifier(model: model))
+        .tabBarMinimizeBehavior(appearance.minimizeTabBar ? .onScrollDown : .never)
+        .modifier(ScooterAccessoryModifier(model: model, visible: appearance.tabScooterStatus))
         .fullScreenCover(isPresented: Binding(get: { model.rideMode }, set: { model.setRideMode($0) })) {
             RideModeView().environmentObject(model)
         }
@@ -46,13 +50,13 @@ struct RootView: View {
     }
 }
 
-/// Shows the status accessory once there is a scooter to talk about. `isEnabled`
-/// (iOS 26.1) hides it cleanly; on 26.0 it is always there and says what to do next.
+/// iOS 26.1 can hide the accessory without rebuilding the TabView.
 private struct ScooterAccessoryModifier: ViewModifier {
     @ObservedObject var model: AppModel
+    let visible: Bool
 
     private var enabled: Bool {
-        !model.profiles.isEmpty || model.pendingLtmkHex != nil || model.phase != .idle
+        visible && (!model.profiles.isEmpty || model.pendingLtmkHex != nil || model.phase != .idle)
     }
 
     func body(content: Content) -> some View {
@@ -62,7 +66,9 @@ private struct ScooterAccessoryModifier: ViewModifier {
             }
         } else {
             content.tabViewBottomAccessory {
-                ScooterAccessory(model: model)
+                if visible {
+                    ScooterAccessory(model: model)
+                }
             }
         }
     }

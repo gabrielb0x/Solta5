@@ -54,7 +54,8 @@ public enum Catalog {
     /// name -> (multiplier, unit). "km"/"km/h" trigger imperial conversion when the
     /// scooter reports miles.
     public static let units: [String: (Double, String)] = [
-        "VOLTAGE": (0.01, "V"), "CURRENT": (1.0, "A"), "POWER": (1.0, "W"),
+        // The 5 Pro BLE 0015 cache exports all three electrical fields in hundredths.
+        "VOLTAGE": (0.01, "V"), "CURRENT": (0.01, "A"), "POWER": (0.01, "W"),
         "TOTAL_MILEAGE": (0.01, "km"), "CURRENT_MILEAGE": (0.01, "km"),
         "REMAINING_MILEAGE": (0.01, "km"),
         "BATTERY_LEVEL": (1.0, "%"), "SOH": (1.0, "%"),

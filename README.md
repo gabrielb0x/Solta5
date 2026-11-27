@@ -36,10 +36,10 @@ safe controls.
 - **Native Liquid Glass tab bar** (Home · Scooter · Trips · Settings) that
   shrinks while you scroll, with the scooter's live status — battery, range and a
   cruise-control button — riding above it on every tab.
-- **Home**: battery ring, range, cruise control, **speed mode P / D / S** (only
-  while standing still), tail light and lock, live speed / power / trip /
-  voltage / current. When the scooter is off: its last known battery, range and
-  odometer, and what's nearby.
+- **Home**: battery percentage reported by the scooter, range, cruise control,
+  riding mode, tail light and lock. The live dashboard shows speed, DC battery
+  power, voltage and current. When the scooter is off, it shows the last known
+  battery, range and odometer.
 - **Scooter**: every safe setting as a real switch or picker — energy recovery,
   traction control, smart downhill, hill parking, tail light, automatic
   headlight, units… — plus battery health (cycles, temperature, energy
@@ -50,8 +50,11 @@ safe controls.
   connects**; lock asks for confirmation, unlock asks for the optional PIN.
 - **Black & white** design on a true-black background, with **Liquid Glass
   switches** for every on/off setting.
-- **Ride mode**: full-screen speedometer (refreshed about twice as often),
-  hold-to-lock, screen kept awake.
+- **Appearance & Display**: choose your accent, backdrop, glass material,
+  battery gauge, speed precision, visible dashboard metrics and tab bar
+  behavior. Changes preview immediately and are saved on the phone.
+- **Ride mode**: full-screen speed with priority Bluetooth reads, live battery
+  power, estimated motor heating, hold-to-lock, and a screen that stays awake.
 - **Developer options** (opt-in): a read-only raw-property explorer and an
   experimental "mode X / performance" write. See
   [`research/MODIFIABLE_OPTIONS.md`](research/MODIFIABLE_OPTIONS.md) for what the
@@ -59,6 +62,29 @@ safe controls.
 
 The app does **not** flash firmware — that stays in the Python tooling / web UI
 below.
+
+#### Live measurements on Scooter 5 Pro
+
+Solta5 keeps one encrypted property request in flight and starts the next due
+read as soon as the channel is available. Charge, speed, power, current and
+voltage take priority over settings and ride logs. Unsolicited property reports
+update the display and postpone redundant reads. The dashboard marks readings
+as delayed after about three seconds without a valid sample.
+
+With BLE `2.7.0_0015`, an encrypted GET can use one 21-byte request when the
+negotiated write size allows it. The app returns to the fragmented request path
+when needed. The device services its spec transport roughly every 20 ms and
+updates the BLE property cache roughly every 200 ms. The speed shown is the
+firmware's distance-over-time average, which updates on its own cadence.
+
+On firmware `2.7.0_0015.0007`, charge is property `1.2` in whole percent.
+Voltage `1.4`, signed current `1.5` and power magnitude `1.6` are reported in
+hundredths of V, A and W. The firmware serializer copies those values from its
+cache. Pack power uses the reported magnitude and infers direction when nearby
+current and voltage readings agree. The heat estimate uses pack current as a
+proxy, adds speed-dependent motor losses and models cooling over time. It shows
+a relative temperature rise from the start of continuous measurements. The
+model constants are uncalibrated.
 
 ### Install
 

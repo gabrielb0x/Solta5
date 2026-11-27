@@ -61,7 +61,6 @@ private struct ScooterForm: View {
             manageSection
         }
         .scrollContentBackground(.hidden)
-        .tint(Theme.ink)
         .modifier(LockGuard(model: model, confirmLock: $confirmLock, askPin: $askPin))
         .alert("Rename scooter", isPresented: $renaming) {
             TextField("Name", text: $newName)
@@ -278,12 +277,12 @@ private struct BatterySection: View {
     var body: some View {
         Section {
             if live {
-                LabeledContent("Charge", value: percent(model.num("1.2")))
-                LabeledContent("Health", value: percent(model.num("3.12")))
+                LabeledContent("Charge", value: Fmt.percent(model.num("1.2")))
+                LabeledContent("Health", value: Fmt.percent(model.num("3.12")))
                 LabeledContent("Charge cycles", value: Fmt.whole(model.num("3.11")))
                 LabeledContent("Temperature", value: model.num("3.2").map { "\(Fmt.whole($0)) °C" } ?? "—")
                 LabeledContent("Charging", value: (model.num("3.10") ?? 0) != 0 ? "Yes" : "No")
-                LabeledContent("Voltage", value: model.num("1.4").map { "\(Fmt.num($0, decimals: 2)) V" } ?? "—")
+                LiveVoltageRow(live: model.liveTelemetry)
                 if let info = Catalog.batteryInfo(model.properties["4.7"]?.raw) {
                     LabeledContent("Energy delivered", value: "\(Fmt.num(info.energyKWh, decimals: 2)) kWh")
                     if info.capacityAh > 0 { LabeledContent("Capacity", value: "\(info.capacityAh) Ah") }
@@ -296,7 +295,7 @@ private struct BatterySection: View {
                     }
                 }
             } else {
-                LabeledContent("Last known charge", value: percent(snapshot?.battery))
+                LabeledContent("Last known charge", value: Fmt.percent(snapshot?.battery))
             }
         } header: {
             Text("Battery")
@@ -304,9 +303,15 @@ private struct BatterySection: View {
             if !live { Text("Connect to see the battery's health and history.") }
         }
     }
+}
 
-    private func percent(_ v: Double?) -> String {
-        v.map { "\(Int($0.rounded()))%" } ?? "—"
+private struct LiveVoltageRow: View {
+    let live: LiveScooterTelemetry
+
+    var body: some View {
+        TelemetryValue(live: live, select: \.voltage) { voltage in
+            LabeledContent("Voltage", value: voltage.map { "\(Fmt.num($0, decimals: 2)) V" } ?? "—")
+        }
     }
 }
 

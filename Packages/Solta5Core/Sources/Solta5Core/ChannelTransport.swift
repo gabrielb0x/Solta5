@@ -73,6 +73,18 @@ public final class Transport {
         await pull(timeoutMs: timeoutMs)
     }
 
+    /// Return as soon as the device sends a terminal control response, including one
+    /// already observed while the channel was acknowledging the preceding write.
+    func waitForControlResponse(_ codes: Set<UInt8>, timeoutMs: Int) async -> [UInt8]? {
+        let deadline = ProcessInfo.processInfo.systemUptime + Double(timeoutMs) / 1000
+        while !Task.isCancelled {
+            if let response = lastCtrl, let code = response.first, codes.contains(code) { return response }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0, await pull(timeoutMs: Int((remaining * 1000).rounded(.up))) != nil else { return nil }
+        }
+        return nil
+    }
+
     /// Collect notifications until a silence window of `timeoutMs`.
     @discardableResult
     public func drain(timeoutMs: Int = 2500) async -> [(sid: UInt16, bytes: [UInt8])] {

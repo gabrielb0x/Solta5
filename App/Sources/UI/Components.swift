@@ -4,6 +4,30 @@ import SwiftUI
 import UIKit
 #endif
 
+struct DashboardBattery: View {
+    @Environment(\.appAppearance) private var appearance
+    let charge: Double?
+    let charging: Bool
+
+    var body: some View {
+        switch appearance.batteryGauge {
+        case .ring:
+            BatteryRing(pct: charge, charging: charging, size: 106, lineWidth: 9)
+        case .compact:
+            VStack(alignment: .leading, spacing: 2) {
+                Label(charging ? "Charging" : "Battery", systemImage: Theme.batterySymbol(charge, charging: charging))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dim)
+                Text(Fmt.percent(charge))
+                    .font(.system(.title, design: .rounded).weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.batteryColor(charge))
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 /// Battery ring: white while healthy, amber/red only when it gets low.
 struct BatteryRing: View {
     var pct: Double?
@@ -12,8 +36,9 @@ struct BatteryRing: View {
     var lineWidth: CGFloat = 12
 
     var body: some View {
-        let p = max(0, min(100, pct ?? 0))
-        let color = Theme.batteryColor(pct)
+        let level = pct.flatMap { (0...100).contains($0) ? $0 : nil }
+        let p = level ?? 0
+        let color = Theme.batteryColor(level)
         ZStack {
             Circle()
                 .stroke(Theme.faint, lineWidth: lineWidth)
@@ -24,30 +49,37 @@ struct BatteryRing: View {
                 .animation(.easeInOut(duration: 0.5), value: p)
             VStack(spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text(pct == nil ? "—" : "\(Int(p.rounded()))")
+                    Text(level == nil ? "—" : Fmt.whole(p))
                         .font(.system(size: size * 0.3, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: p))
-                    if pct != nil {
+                    if level != nil {
                         Text("%").font(.system(size: size * 0.12, weight: .semibold, design: .rounded))
                     }
                 }
                 .foregroundStyle(color)
-                if charging {
-                    Label("Charging", systemImage: "bolt.fill")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(Theme.dim)
+                Group {
+                    if charging {
+                        Label("Charging", systemImage: "bolt.fill")
+                    } else {
+                        Text("Battery")
+                    }
                 }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Theme.dim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(maxWidth: size * 0.78)
             }
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Battery")
-        .accessibilityValue(pct.map { "\(Int($0.rounded())) percent" } ?? "unknown")
+        .accessibilityValue(level.map { "\(Fmt.whole($0)) percent" } ?? "Unknown")
     }
 }
 
-/// One live number on a quiet surface.
+/// One reading inside a group of metrics.
 struct MetricTile: View {
     var title: String
     var value: String
@@ -55,22 +87,19 @@ struct MetricTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+            Text(title).font(.caption).foregroundStyle(Theme.dim)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
                     .font(.system(.title3, design: .rounded).weight(.semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                if !unit.isEmpty {
+                if !unit.isEmpty, value != "—" {
                     Text(unit).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -170,7 +199,7 @@ struct ControlTile: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: shape)
+        .appGlass(in: shape, interactive: true)
         .disabled(isOn == nil)
         .animation(.easeInOut(duration: 0.2), value: on)
         .sensoryFeedback(.selection, trigger: on)
@@ -192,7 +221,7 @@ struct ModeSelector: View {
             }
         }
         .padding(4)
-        .glassEffect(.regular, in: .capsule)
+        .appGlass(in: Capsule())
         .opacity(enabled ? 1 : 0.55)
         .animation(.snappy(duration: 0.25), value: current)
         .sensoryFeedback(.selection, trigger: current)
@@ -294,6 +323,11 @@ enum Fmt {
     static func whole(_ v: Double?) -> String {
         guard let v = v, v.isFinite else { return "—" }
         return v.formatted(.number.precision(.fractionLength(0)))
+    }
+
+    static func percent(_ v: Double?) -> String {
+        guard let v = v, (0...100).contains(v) else { return "—" }
+        return (v / 100).formatted(.percent.precision(.fractionLength(0)))
     }
 
     /// 125 → "2h 05m", 24 → "24 min".

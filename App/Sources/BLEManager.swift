@@ -20,6 +20,7 @@ public struct DiscoveredScooter: Identifiable, Equatable {
 /// delivered to the transport in arrival order with no actor reordering.
 final class BLEManager: NSObject, ObservableObject, ChannelLink {
     static let fe95 = CBUUID(string: "FE95")
+    private static let sessionNotifications: Set<UInt16> = [Ch.control, Ch.login, Ch.write, Ch.notify, Ch.mcu]
 
     @Published private(set) var poweredOn = false
     @Published private(set) var unauthorized = false
@@ -30,7 +31,7 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     let linkLost = PassthroughSubject<UUID, Never>()
 
     private var central: CBCentralManager!
-    private let bleQueue = DispatchQueue(label: "solta5.ble")
+    private let bleQueue = DispatchQueue(label: "solta5.ble", qos: .userInitiated)
     private var wantScan = false
 
     private var peripheralsById: [UUID: CBPeripheral] = [:]
@@ -40,10 +41,14 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
 
     // rx queue (single consumer: the transport loop)
     private var rxItems: [(UInt16, [UInt8])] = []
-    private var rxWaiter: (id: Int, cont: CheckedContinuation<(sid: UInt16, bytes: [UInt8])?, Never>)?
+    private var rxWaiter: (id: Int, timer: DispatchSourceTimer,
+                           cont: CheckedContinuation<(sid: UInt16, bytes: [UInt8])?, Never>)?
     private var nextWaiterId = 0
-    private var readConts: [UInt16: CheckedContinuation<[UInt8], Error>] = [:]
-    private var pendingWrites: [(CBCharacteristic, Data, CheckedContinuation<Void, Error>)] = []
+    private var readConts: [UInt16: (id: Int, cont: CheckedContinuation<[UInt8], Error>)] = [:]
+    private var nextReadId = 0
+    private var pendingWrites: [(id: Int, characteristic: CBCharacteristic, value: Data,
+                                 cont: CheckedContinuation<Void, Error>)] = []
+    private var nextWriteId = 0
 
     private var connectCont: CheckedContinuation<Void, Error>?
     private var readyCont: CheckedContinuation<Void, Error>?
@@ -159,11 +164,11 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
         opId += 1
         connectCont?.resume(throwing: error); connectCont = nil
         readyCont?.resume(throwing: error); readyCont = nil
-        for (_, c) in readConts { c.resume(throwing: error) }
+        for (_, read) in readConts { read.cont.resume(throwing: error) }
         readConts.removeAll()
-        for (_, _, c) in pendingWrites { c.resume(throwing: error) }
+        for write in pendingWrites { write.cont.resume(throwing: error) }
         pendingWrites.removeAll()
-        if let w = rxWaiter { rxWaiter = nil; w.cont.resume(returning: nil) }
+        resumeReceiver(with: nil)
     }
 
     // MARK: - ChannelLink
@@ -178,7 +183,14 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
                 let type: CBCharacteristicWriteType = (withResponse && ch.properties.contains(.write)) || !canWithout
                     ? .withResponse : .withoutResponse
                 if type == .withoutResponse && !p.canSendWriteWithoutResponse {
-                    self.pendingWrites.append((ch, Data(data), cont))   // flushed in peripheralIsReady
+                    let id = self.nextWriteId
+                    self.nextWriteId += 1
+                    self.pendingWrites.append((id, ch, Data(data), cont)) // flushed in peripheralIsReady
+                    self.bleQueue.asyncAfter(deadline: .now() + .milliseconds(450)) {
+                        guard let index = self.pendingWrites.firstIndex(where: { $0.id == id }) else { return }
+                        let write = self.pendingWrites.remove(at: index)
+                        write.cont.resume(throwing: BLEError.timeout("Bluetooth write"))
+                    }
                     return
                 }
                 p.writeValue(Data(data), for: ch, type: type)
@@ -188,14 +200,34 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
         }
     }
 
+    func maximumUnacknowledgedWriteLength(sid: UInt16) async -> Int {
+        await withCheckedContinuation { cont in
+            bleQueue.async {
+                guard let peripheral = self.active, peripheral.state == .connected,
+                      self.chars[sid]?.properties.contains(.writeWithoutResponse) == true else {
+                    cont.resume(returning: 0)
+                    return
+                }
+                cont.resume(returning: peripheral.maximumWriteValueLength(for: .withoutResponse))
+            }
+        }
+    }
+
     func readValue(sid: UInt16) async throws -> [UInt8] {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[UInt8], Error>) in
             bleQueue.async {
-                guard let p = self.active else { cont.resume(throwing: BLEError.notConnected); return }
+                guard let p = self.active, p.state == .connected else { cont.resume(throwing: BLEError.notConnected); return }
                 guard let ch = self.chars[sid] else { cont.resume(throwing: BLEError.noCharacteristic(sid)); return }
-                self.readConts[sid]?.resume(throwing: BLEError.connectFailed("read superseded"))
-                self.readConts[sid] = cont
+                self.readConts[sid]?.cont.resume(throwing: BLEError.connectFailed("read superseded"))
+                let id = self.nextReadId
+                self.nextReadId += 1
+                self.readConts[sid] = (id, cont)
                 p.readValue(for: ch)
+                self.bleQueue.asyncAfter(deadline: .now() + .milliseconds(900)) {
+                    guard let read = self.readConts[sid], read.id == id else { return }
+                    self.readConts[sid] = nil
+                    read.cont.resume(throwing: BLEError.timeout("Characteristic read"))
+                }
             }
         }
     }
@@ -205,16 +237,17 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
             bleQueue.async {
                 if !self.rxItems.isEmpty { cont.resume(returning: self.rxItems.removeFirst()); return }
                 if self.active == nil { cont.resume(returning: nil); return }
-                if let old = self.rxWaiter { self.rxWaiter = nil; old.cont.resume(returning: nil) }
+                self.resumeReceiver(with: nil)
                 let id = self.nextWaiterId
                 self.nextWaiterId += 1
-                self.rxWaiter = (id, cont)
-                self.bleQueue.asyncAfter(deadline: .now() + .milliseconds(max(0, timeoutMs))) {
-                    if self.rxWaiter?.id == id {
-                        self.rxWaiter = nil
-                        cont.resume(returning: nil)
-                    }
+                let timer = DispatchSource.makeTimerSource(queue: self.bleQueue)
+                self.rxWaiter = (id, timer, cont)
+                timer.schedule(deadline: .now() + .milliseconds(max(0, timeoutMs)))
+                timer.setEventHandler { [weak self] in
+                    guard let self, self.rxWaiter?.id == id else { return }
+                    self.resumeReceiver(with: nil)
                 }
+                timer.activate()
             }
         }
     }
@@ -238,17 +271,23 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     }
 
     private func deliver(sid: UInt16, bytes: [UInt8]) {
-        if let cont = readConts[sid] {
+        if let read = readConts[sid] {
             readConts[sid] = nil
-            cont.resume(returning: bytes)
+            read.cont.resume(returning: bytes)
             return
         }
-        if let w = rxWaiter {
-            rxWaiter = nil
-            w.cont.resume(returning: (sid, bytes))
+        if rxWaiter != nil {
+            resumeReceiver(with: (sid, bytes))
         } else {
             rxItems.append((sid, bytes))
         }
+    }
+
+    private func resumeReceiver(with packet: (sid: UInt16, bytes: [UInt8])?) {
+        guard let waiter = rxWaiter else { return }
+        rxWaiter = nil
+        waiter.timer.cancel()
+        waiter.cont.resume(returning: packet)
     }
 
     private func finishPrepare() {
@@ -328,6 +367,7 @@ extension BLEManager: CBCentralManagerDelegate {
 
 extension BLEManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === active else { return }
         guard let svc = peripheral.services?.first(where: { $0.uuid == BLEManager.fe95 }) else {
             readyCont?.resume(throwing: BLEError.serviceNotFound)
             readyCont = nil
@@ -337,11 +377,12 @@ extension BLEManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === active else { return }
         pendingNotify.removeAll()
         for ch in service.characteristics ?? [] {
             let s = BLEManager.sid(of: ch.uuid)
             chars[s] = ch
-            if ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
+            if Self.sessionNotifications.contains(s), ch.properties.contains(.notify) || ch.properties.contains(.indicate) {
                 pendingNotify.insert(s)
                 peripheral.setNotifyValue(true, for: ch)
             }
@@ -355,21 +396,33 @@ extension BLEManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        pendingNotify.remove(BLEManager.sid(of: characteristic.uuid))
+        guard peripheral === active else { return }
+        let sid = BLEManager.sid(of: characteristic.uuid)
+        if let error, [Ch.control, Ch.login, Ch.write, Ch.notify].contains(sid), let ready = readyCont {
+            readyCont = nil
+            ready.resume(throwing: error)
+        }
+        pendingNotify.remove(sid)
         if pendingNotify.isEmpty { finishPrepare() }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === active else { return }
         let s = BLEManager.sid(of: characteristic.uuid)
+        if let error {
+            readConts.removeValue(forKey: s)?.cont.resume(throwing: error)
+            return
+        }
         let bytes = [UInt8](characteristic.value ?? Data())
         deliver(sid: s, bytes: bytes)
     }
 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard peripheral === active else { return }
         while !pendingWrites.isEmpty && peripheral.canSendWriteWithoutResponse {
-            let (ch, data, cont) = pendingWrites.removeFirst()
-            peripheral.writeValue(data, for: ch, type: .withoutResponse)
-            cont.resume()
+            let write = pendingWrites.removeFirst()
+            peripheral.writeValue(write.value, for: write.characteristic, type: .withoutResponse)
+            write.cont.resume()
         }
     }
 }

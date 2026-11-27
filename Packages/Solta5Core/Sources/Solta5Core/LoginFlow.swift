@@ -50,9 +50,7 @@ public enum LoginFlow {
 
         transport.lastCtrl = nil
         _ = try await transport.sendStream(channel: 5, payload: enc)
-        await transport.drain(timeoutMs: 3000)
-
-        let res = transport.lastCtrl
+        let res = await transport.waitForControlResponse([0x21, 0x22], timeoutMs: 3000)
         transport.onLog?("  --- device reply on 0x0010: \(res.map { Bytes.hex($0) } ?? "none") ---")
         if let res = res, res.first == 0x21 { return true }
         if let res = res, res.first == 0x22 { return false }

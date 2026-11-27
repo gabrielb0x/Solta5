@@ -9,23 +9,27 @@ struct TripsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    if model.activeProfile == nil && model.phase != .ready {
-                        ContentUnavailableView {
-                            Label("No trips yet", systemImage: "road.lanes")
-                        } description: {
-                            Text("Once your scooter is connected, its ride log shows up here — and stays readable when it's off.")
+                GlassEffectContainer(spacing: 8) {
+                    VStack(spacing: 14) {
+                        if model.activeProfile == nil && model.phase != .ready {
+                            ContentUnavailableView {
+                                Label("No trips yet", systemImage: "road.lanes")
+                            } description: {
+                                Text("Once your scooter is connected, its ride log shows up here — and stays readable when it's off.")
+                            }
+                            .padding(.top, 40)
+                        } else {
+                            if model.phase == .ready { CurrentRideCard() }
+                            TotalsCard()
+                            RideLogCard()
                         }
-                        .padding(.top, 40)
-                    } else {
-                        if model.phase == .ready { CurrentRideCard() }
-                        TotalsCard()
-                        RideLogCard()
                     }
+                    .frame(maxWidth: 680)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
             }
             .background(Theme.background)
             .navigationTitle("Trips")
@@ -35,15 +39,20 @@ struct TripsView: View {
 
 private struct CurrentRideCard: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.dynamicTypeSize) private var dynamicType
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return VStack(alignment: .leading, spacing: 10) {
             GroupTitle(title: "This ride", detail: model.isMoving ? "Riding" : nil)
-            HStack(spacing: 10) {
+            layout {
                 MetricTile(title: "Distance", value: Fmt.num(model.num("1.9")), unit: model.distanceUnit)
                 MetricTile(title: "Time", value: model.properties["2.8"]?.text ?? "—")
                 MetricTile(title: "Top speed", value: Fmt.num(model.num("2.9")), unit: model.speedUnit)
             }
+            .card()
         }
     }
 }

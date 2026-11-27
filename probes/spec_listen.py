@@ -78,20 +78,35 @@ class _Tee:
 
 
 def parse_props(pt):
-    """Разбор spec-кадра: заголовок + объекты [siid][piid][status][tl][value]."""
+    """Decode property reports (op 4) and GET replies (op 3)."""
     out = []
     if len(pt) < 6:
-        return [("?", "?", None, f"короткий кадр {pt.hex()}")]
-    lenflag, tid, op, count = struct.unpack("<HHBB", pt[:6])
+        return [], None
+    _lenflag, _tid, op, count = struct.unpack_from("<HHBB", pt)
+    if op not in (3, 4):
+        return [], op
     off = 6
     for _ in range(count):
-        if off + 7 > len(pt):
-            break
-        siid, piid, status, tl = struct.unpack("<BHHH", pt[off:off + 7])
+        if off + 5 > len(pt):
+            return [], op
+        siid, piid, field = struct.unpack_from("<BHH", pt, off)
+        off += 5
+        if op == 3 and field != 0:
+            out.append((siid, piid, None, b"", field))
+            continue
+        if op == 3:
+            if off + 2 > len(pt):
+                return [], op
+            tl = struct.unpack_from("<H", pt, off)[0]
+            off += 2
+        else:
+            tl = field
         tcode, vlen = tl >> 12, tl & 0x0FFF
-        val = pt[off + 7: off + 7 + vlen]
-        off += 7 + vlen
-        out.append((siid, piid, tcode, val, status))
+        end = off + vlen
+        if end > len(pt):
+            return [], op
+        out.append((siid, piid, tcode, pt[off:end], 0))
+        off = end
     return out, op
 
 
@@ -166,14 +181,15 @@ async def listen(mac, secs, pre=5.0, baseline=True, log_path=None, snoop=False):
                 async def handle_plain(pt, src):
                     nonlocal n_push
                     n_push += 1
-                    res = parse_props(pt)
-                    props, op = res if isinstance(res, tuple) else (res, None)
+                    props, op = parse_props(pt)
                     ts = datetime.now().strftime("%H:%M:%S")
                     print(f"\n  [{ts}] ПУШ #{n_push} ({src}, op={op}) {pt.hex()}")
                     for siid, piid, tcode, val, status in props:
                         mark = "" if (siid, piid) in SUBSCRIBABLE else "  [вне списка подписки]"
-                        print("      " + sr.fmt_value(siid, piid, tcode, val)
-                              + ("" if status == 0 else f"  [status={status}]") + mark)
+                        if status == 0:
+                            print("      " + sr.fmt_value(siid, piid, tcode, val) + mark)
+                        else:
+                            print(f"      {siid}.{piid} [status={status}]{mark}")
 
                 while loop.time() < deadline:
                     if loop.time() >= next_remind:

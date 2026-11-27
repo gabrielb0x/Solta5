@@ -1,38 +1,40 @@
 import Solta5Core
 import SwiftUI
 
-/// Full-screen, handlebar-mounted ride view: big speed, essentials, cruise, hold-to-lock.
-/// While it is open the app reads the speed about twice as often.
+/// Full-screen ride view with larger readings and the same scooter controls.
 struct RideModeView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var holdProgress = 0.0
     @State private var pinForUnlock = false
 
     var body: some View {
         ZStack {
             Theme.background
-            VStack(spacing: 12) {
-                topBar
-                if let fault = model.num("1.8"), fault != 0 {
-                    Label("Fault \(Int(fault)) — \(Catalog.faultLabels[Int(fault)] ?? "unknown")",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.headline)
-                        .foregroundStyle(.white)
+            VStack(spacing: 8) {
+                topBar.padding(.horizontal, 20)
+                ScrollView {
+                    GlassEffectContainer(spacing: 8) {
+                        VStack(spacing: 12) {
+                            if let fault = model.num("1.8"), fault != 0 {
+                                FaultBanner(code: Int(fault))
+                            }
+                            telemetry
+                            modeStrip
+                            if appearance.rideTrip { stats }
+                            cruiseButton
+                            lockButton
+                        }
+                        .frame(maxWidth: 710)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 6)
                         .frame(maxWidth: .infinity)
-                        .padding(12)
-                        .background(Theme.bad, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
                 }
-                Spacer(minLength: 0)
-                speed
-                modeStrip
-                Spacer(minLength: 0)
-                stats
-                cruiseButton
-                lockButton
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 20)
             .padding(.top, 8)
-            .padding(.bottom, 16)
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -47,7 +49,9 @@ struct RideModeView: View {
     // MARK: - Pieces
 
     private var topBar: some View {
-        HStack {
+        let charge = model.num("1.2")
+        let charging = (model.num("3.10") ?? 0) != 0
+        return HStack {
             Button { model.setRideMode(false) } label: {
                 Image(systemName: "chevron.down")
                     .font(.headline)
@@ -58,29 +62,40 @@ struct RideModeView: View {
             .accessibilityLabel("Close ride mode")
             Spacer()
             HStack(spacing: 6) {
-                Image(systemName: "battery.75percent")
-                Text(model.num("1.2").map { "\(Int($0.rounded()))%" } ?? "—").monospacedDigit()
+                Image(systemName: Theme.batterySymbol(charge, charging: charging))
+                Text(Fmt.percent(charge)).monospacedDigit()
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Theme.batteryColor(model.num("1.2")))
+            .foregroundStyle(Theme.batteryColor(charge))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .appGlass(in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Battery")
+            .accessibilityValue(Fmt.percent(charge))
         }
     }
 
-    private var speed: some View {
-        let value = model.num(AppModel.speedKey)
-        return VStack(spacing: -8) {
-            Text(value.map { Fmt.whole($0) } ?? "—")
-                .font(.system(size: 150, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .monospacedDigit()
-                .minimumScaleFactor(0.5)
-                .lineLimit(1)
-                .contentTransition(.numericText(value: value ?? 0))
-                .animation(.snappy(duration: 0.3), value: value)
-            Text(model.speedUnit).font(.title3.weight(.medium)).foregroundStyle(Theme.dim)
+    private var telemetry: some View {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 14))
+        return VStack(alignment: .leading, spacing: 14) {
+            layout {
+                LiveSpeedValue(live: model.liveTelemetry, unit: model.speedUnit, large: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if appearance.ridePower {
+                    LiveWattsValue(live: model.liveTelemetry, compact: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if appearance.rideHeating {
+                Divider()
+                LiveMotorHeating(live: model.liveTelemetry)
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Speed")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(14)
     }
 
     /// Speed mode — tappable here too, so it can be switched mid-ride.
@@ -101,36 +116,22 @@ struct RideModeView: View {
                 .accessibilityAddTraits(current == mode.rawValue ? .isSelected : [])
             }
         }
+        .padding(4)
+        .appGlass(in: Capsule())
         .disabled(current == nil)
         .sensoryFeedback(.selection, trigger: current)
     }
 
     private var stats: some View {
-        let unit = model.distanceUnit
-        return VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                bigStat("Range", model.num("1.7").map { "\(Fmt.num($0)) \(unit)" } ?? "—")
-                bigStat("Trip", model.num("1.9").map { "\(Fmt.num($0)) \(unit)" } ?? "—")
-            }
-            HStack(spacing: 10) {
-                bigStat("Time", model.properties["2.8"]?.text ?? "—")
-                bigStat("Power", model.num("1.6").map { "\(Fmt.whole($0)) W" } ?? "—")
-            }
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return layout {
+            MetricTile(title: "Range", value: Fmt.num(model.num("1.7")), unit: model.distanceUnit)
+            MetricTile(title: "Trip", value: Fmt.num(model.num("1.9")), unit: model.distanceUnit)
+            MetricTile(title: "Ride time", value: model.properties["2.8"]?.text ?? "—")
         }
-    }
-
-    private func bigStat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(Theme.dim)
-            Text(value)
-                .font(.system(.title2, design: .rounded).weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .card(14)
     }
 
     private var cruiseButton: some View {
@@ -158,7 +159,7 @@ struct RideModeView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: shape)
+        .appGlass(in: shape, interactive: true)
         .disabled(on == nil)
         .sensoryFeedback(.selection, trigger: active)
         .accessibilityValue(active ? "On" : "Off")
@@ -169,7 +170,6 @@ struct RideModeView: View {
         if let locked = model.isLocked {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             ZStack {
-                shape.fill(Theme.surface)
                 shape.trim(from: 0, to: holdProgress)
                     .stroke(locked ? Theme.warn : Theme.ink, lineWidth: 3)
                 Label(locked ? "Hold to unlock" : "Hold to lock",
@@ -179,6 +179,7 @@ struct RideModeView: View {
             }
             .frame(height: 60)
             .contentShape(shape)
+            .glassControl()
             .gesture(
                 LongPressGesture(minimumDuration: 0.8)
                     .onChanged { _ in withAnimation(.linear(duration: 0.8)) { holdProgress = 1 } }

@@ -18,6 +18,13 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("App") {
+                    NavigationLink {
+                        AppearanceSettingsView()
+                    } label: {
+                        RowLabel(title: "Appearance & Display", icon: "paintpalette")
+                    }
+                }
                 connectionSection
                 securitySection
                 accountSection
@@ -28,7 +35,6 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.background)
-            .tint(Theme.ink)
             .navigationTitle("Settings")
             .sheet(isPresented: $showLogin) { LoginSheet() }
             .sheet(isPresented: $showManual) { ManualKeySheet() }
@@ -58,7 +64,7 @@ struct SettingsView: View {
             .toggleStyle(MonoToggleStyle())
             Toggle(isOn: $model.livePush) {
                 RowLabel(title: "Live updates",
-                         subtitle: "Reacts to the scooter's own change-pushes between polls — snappier speed and status (experimental).",
+                         subtitle: "Shows updates from scooter notifications between Bluetooth reads.",
                          icon: "bolt.horizontal")
             }
             .toggleStyle(MonoToggleStyle())

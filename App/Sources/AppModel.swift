@@ -104,10 +104,13 @@ final class AppModel: ObservableObject {
     let ble = BLEManager()
     @Published var phase: Phase = .idle
     @Published var statusMessage = ""
-    @Published var properties: [String: FormattedProperty] = [:]
+    let liveTelemetry = LiveScooterTelemetry()
+    @Published private var storedProperties: [String: FormattedProperty] = [:]
+    var properties: [String: FormattedProperty] {
+        storedProperties.merging(liveTelemetry.latestProperties) { _, live in live }
+    }
     @Published var events: [EventLine] = []
     @Published var rideMode = false
-    @Published var lastUpdate = "—"
     @Published var errorText: String?
     @Published var notice: String?
     @Published var busyKeys: Set<String> = []
@@ -141,6 +144,8 @@ final class AppModel: ObservableObject {
 
     private var spec: SpecClient?
     private var pollTask: Task<Void, Never>?
+    private var telemetryExpiryTask: Task<Void, Never>?
+    private var telemetrySchedule: TelemetrySchedule?
     private var generation = 0
     private var unitMult = 1.0
     private var eventSeq = 0
@@ -168,13 +173,9 @@ final class AppModel: ObservableObject {
     private static let developerModeKey = "solta5.developerMode"
     private static let livePushKey = "solta5.livePush"
 
-    /// Read first after login: everything the home screen shows.
+    /// Fields to populate first in the slower rotation.
     private static let priorityKeys: [(Int, Int)] = [
-        (1, 2), (1, 7), (1, 1), (2, 3), (2, 2), (2, 4), (2, 1), (1, 8), (2, 7), (3, 10), (2, 6),
-    ]
-    /// Ride mode loop — speed is read between each of these.
-    private static let rideRotation: [(Int, Int)] = [
-        (1, 2), (1, 7), (1, 9), (2, 8), (2, 3), (2, 2), (1, 1), (1, 8), (2, 7), (1, 6),
+        (1, 7), (1, 1), (2, 3), (2, 2), (2, 4), (1, 8), (2, 7), (2, 6), (2, 8), (1, 9),
     ]
 
     private var cancellables = Set<AnyCancellable>()
@@ -184,7 +185,7 @@ final class AppModel: ObservableObject {
         autoConnect = defaults.object(forKey: AppModel.autoConnectKey) as? Bool ?? true
         autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
         developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
-        livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? false
+        livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? true
         loadProfiles()
         restoreCloudSession()
         cloud.onLog = { [weak self] line in
@@ -229,7 +230,6 @@ final class AppModel: ObservableObject {
     private func setStatus(_ phase: Phase, _ message: String) {
         self.phase = phase
         statusMessage = message
-        lastUpdate = AppModel.clock.string(from: Date())
     }
 
     // MARK: - Cloud session persistence
@@ -539,7 +539,12 @@ final class AppModel: ObservableObject {
         profile.id = device.id.uuidString             // the peripheral id can change (new phone, reset)
         if profile.mac == nil { profile.mac = device.mac }
         currentProfile = profile
-        properties = [:]
+        storedProperties = [:]
+        liveTelemetry.reset()
+        imperial = profile.snapshot?.imperial ?? false
+        unitMult = Catalog.unitMultiplier(imperial ? 0 : 1)
+        snapshotDirty = false
+        lastSnapshotSave = .distantPast
         tcodes = [:]
         pendingValues = [:]
         deviceInfo = nil
@@ -547,16 +552,26 @@ final class AppModel: ObservableObject {
         notice = nil
         controlMessage = nil
         setStatus(.connecting, "Connecting to \(profile.name)…")
+        let connectionGeneration = generation
         do {
             try await ble.connectAndPrepare(id: device.id)
+            guard alive(connectionGeneration) else { return }
             let t = Transport(link: ble)
+            let info = await readDeviceInfo(t, generation: connectionGeneration)
+            guard alive(connectionGeneration) else { return }
+            deviceInfo = info
             // Surface the secure-login handshake steps in the Activity log, so a
             // connection failure (e.g. "Stage A: device public key not received")
             // can be diagnosed from the device.
             t.onLog = { [weak self] msg in Task { @MainActor in self?.addEvent(msg) } }
             setStatus(.login, "Secure login…")
             let sk = try await LoginFlow.login(t, ltmk32: ltmk)
-            let client = SpecClient(transport: t, sessionKey: sk)
+            guard alive(connectionGeneration) else { return }
+            // SINGLE receive is verified in the 0015 firmware. Core Bluetooth may still limit the write to 20 bytes.
+            let compactReadLimit = info?.bleVersion == "2.7.0_0015"
+                ? await ble.maximumUnacknowledgedWriteLength(sid: Spec.chWrite) : 0
+            guard alive(connectionGeneration) else { return }
+            let client = SpecClient(transport: t, sessionKey: sk, compactReadLimit: compactReadLimit)
             spec = client
             // Save the profile only once the key is proven by a successful login.
             if let idx = profiles.firstIndex(where: { $0.id == profile.id || ($0.mac != nil && $0.mac == profile.mac) }) {
@@ -571,9 +586,9 @@ final class AppModel: ObservableObject {
             autoConnectAttempts[device.id] = nil
             setStatus(.ready, "Connected")
             addEvent("Connected to \(profile.name)")
-            await readDeviceInfo(t)
             startPolling(client)
         } catch {
+            guard alive(connectionGeneration) else { return }
             ble.disconnect()
             spec = nil
             let message: String
@@ -603,7 +618,11 @@ final class AppModel: ObservableObject {
         generation += 1
         pollTask?.cancel()
         pollTask = nil
+        telemetryExpiryTask?.cancel()
+        telemetryExpiryTask = nil
+        telemetrySchedule = nil
         spec = nil
+        liveTelemetry.reset()
         pendingSets.removeAll()
         pendingProbes.removeAll()
         pendingActions.removeAll()
@@ -659,7 +678,20 @@ final class AppModel: ObservableObject {
         pollTask?.cancel()
         generation += 1
         let gen = generation
+        telemetrySchedule = Self.makeTelemetrySchedule()
+        client.onPush = { [weak self, weak client] objects in
+            guard let self, let client, client === self.spec, self.livePush, self.alive(gen) else { return }
+            self.applyPush(objects)
+        }
         pollTask = Task { [weak self] in await self?.pollLoop(client, gen) }
+        telemetryExpiryTask?.cancel()
+        telemetryExpiryTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, self.alive(gen) else { return }
+                self.liveTelemetry.expire(unitMultiplier: self.unitMult)
+            }
+        }
     }
 
     private func alive(_ gen: Int) -> Bool { !Task.isCancelled && gen == generation }
@@ -675,82 +707,62 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    /// Read a list of properties, applying queued SETs between reads.
-    private func readAll(_ spec: SpecClient, _ gen: Int, _ list: [(Int, Int)], gap: Int) async -> Bool {
-        for (s, p) in list {
-            guard alive(gen) else { return false }
-            await applyPendingSets(spec)
-            await applyPendingProbes(spec)
-            await applyPendingActions(spec)
-            await readOne(spec, s, p)
-            await sleep(gap)
+    private static func makeTelemetrySchedule() -> TelemetrySchedule {
+        typealias Target = TelemetrySchedule.Target
+        // Firmware copies the live cache roughly every 200 ms. These are request targets, not sensor sample rates.
+        let fast = [
+            Target(siid: 1, piid: 2, interval: 1.5),
+            Target(siid: 2, piid: 1, interval: 0.25, rideInterval: 0.20),
+            Target(siid: 1, piid: 6, interval: 0.25, rideInterval: 0.20),
+            Target(siid: 1, piid: 5, interval: 0.50, rideInterval: 0.35),
+            Target(siid: 1, piid: 4, interval: 0.85, rideInterval: 0.70),
+            Target(siid: 2, piid: 7, interval: 1.25, rideInterval: 0.85),
+            Target(siid: 3, piid: 10, interval: 2.5),
+        ]
+        let fastKeys = Set(fast.map(\.key))
+        let regular = Self.unique(Self.priorityKeys, Catalog.dynamicSet)
+        let regularKeys = Set(regular.map { "\($0.0).\($0.1)" })
+        let background = Self.unique(regular, Catalog.staticSet, Catalog.logSet).compactMap { siid, piid -> Target? in
+            let key = "\(siid).\(piid)"
+            guard !fastKeys.contains(key), key != "3.5" else { return nil }
+            let interval: TimeInterval = regularKeys.contains(key) ? 10 : (siid == 6 ? 300 : 60)
+            return Target(siid: siid, piid: piid, interval: interval)
         }
-        return alive(gen)
+        return TelemetrySchedule(priority: fast, background: background)
     }
 
     private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
-        // Units first so distances/speeds convert correctly.
-        await readOne(spec, 3, 5)
+        await readOne(spec, 3, 5, timeoutMs: 800)
         if autoCruise && alive(gen) { await applyAutoCruise(spec) }
-        // First pass: the home screen, then live values, then settings, then the ride log.
-        let firstPass = AppModel.unique(AppModel.priorityKeys, Catalog.dynamicSet, Catalog.staticSet, Catalog.logSet)
-            .filter { !($0.0 == 3 && $0.1 == 5) }
-        guard await readAll(spec, gen, firstPass, gap: 200) else { return }
-        statusMessage = "Live"
-        saveSnapshot(force: true)
-
-        let live = Catalog.dynamicSet.filter { !($0.0 == 3 && $0.1 == 5) && !($0.0 == 2 && $0.1 == 1) }
-        var lastStatic = Date()
-        var lastLogs = Date()
-        var step = 0
         while alive(gen) {
-            let riding = rideMode
-            for (s, p) in (riding ? AppModel.rideRotation : live) {
-                guard alive(gen) else { return }
-                await applyPendingSets(spec)
-                await applyPendingProbes(spec)
-                await applyPendingActions(spec)
-                await readOne(spec, s, p)
-                await sleep(riding ? 150 : 250)
-                step += 1
-                // Speed is what changes fastest: every other read while riding, every third otherwise.
-                if riding || step % 3 == 0 {
-                    await readOne(spec, 2, 1)
-                    await sleep(riding ? 150 : 250)
-                }
-                if riding != rideMode { break }
-            }
+            await applyPendingSets(spec)
+            await applyPendingProbes(spec)
+            await applyPendingActions(spec)
             guard alive(gen) else { return }
-            if rideMode { continue }
+
+            let now = ProcessInfo.processInfo.systemUptime
+            telemetrySchedule?.setRideMode(rideMode, at: now)
             if refreshAll {
                 refreshAll = false
-                lastStatic = .distantPast
-                lastLogs = .distantPast
+                telemetrySchedule?.refreshBackground(at: now)
             }
-            if Date().timeIntervalSince(lastStatic) >= 60 {
-                guard await readAll(spec, gen, Catalog.staticSet, gap: 300) else { return }
-                lastStatic = Date()
-            }
-            if Date().timeIntervalSince(lastLogs) >= 300 {
-                guard await readAll(spec, gen, Catalog.logSet, gap: 300) else { return }
-                lastLogs = Date()
-            }
-            let idleUntil = Date().addingTimeInterval(1.0)
-            while Date() < idleUntil && !rideMode {
+            guard let next = telemetrySchedule?.next(at: now) else { return }
+            switch next {
+            case .request(let read):
+                let target = read.target
+                let result = await readOne(spec, target.siid, target.piid, timeoutMs: read.timeoutMs)
                 guard alive(gen) else { return }
-                if !pendingSets.isEmpty || !pendingProbes.isEmpty || !pendingActions.isEmpty {
-                    await applyPendingSets(spec)
-                    await applyPendingProbes(spec)
-                    await applyPendingActions(spec)
-                    break
+                let outcome: TelemetrySchedule.Outcome
+                switch result?.text {
+                case nil: outcome = .timeout
+                case "unavailable", "empty": outcome = .unavailable
+                default: outcome = .value
                 }
-                // Listen for the scooter's own change-pushes; this also paces the idle wait.
-                if livePush {
-                    let objs = (try? await spec.receivePush(timeoutMs: 150)) ?? []
-                    if !objs.isEmpty { applyPush(objs) } else { await sleep(50) }
-                } else {
-                    await sleep(100)
-                }
+                telemetrySchedule?.finish(read, started: now, finished: ProcessInfo.processInfo.systemUptime, outcome: outcome)
+                if result?.num != nil, statusMessage == "Connected" { statusMessage = "Live" }
+            case .listen(let ms):
+                let objects = (try? await spec.receivePush(timeoutMs: ms)) ?? []
+                if alive(gen), livePush, !objects.isEmpty { applyPush(objects) }
             }
         }
     }
@@ -770,11 +782,11 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    private func readOne(_ spec: SpecClient, _ siid: Int, _ piid: Int) async -> FormattedProperty? {
+    private func readOne(_ spec: SpecClient, _ siid: Int, _ piid: Int, timeoutMs: Int = 1_500) async -> FormattedProperty? {
         do {
-            guard let obj = try await spec.get(siid: siid, piid: piid) else { return nil }
+            guard let obj = try await spec.get(siid: siid, piid: piid, timeoutMs: timeoutMs) else { return nil }
             guard spec === self.spec else { return nil }
-            return store(siid: siid, piid: piid, obj: obj)
+            return store(obj)
         } catch {
             return nil
         }
@@ -782,13 +794,15 @@ final class AppModel: ObservableObject {
 
     /// Format one read/pushed object, store it, and keep units + snapshot in sync.
     @discardableResult
-    private func store(siid: Int, piid: Int, obj: Spec.ParsedObject) -> FormattedProperty {
+    private func store(_ obj: Spec.ParsedObject) -> FormattedProperty {
+        let siid = obj.siid, piid = obj.piid
         let key = "\(siid).\(piid)"
-        if let t = obj.tcode { tcodes[key] = t }
+        if obj.status == 0, let t = obj.tcode { tcodes[key] = t }
         if key == "3.5", obj.status == 0 {
             let d = Spec.decodeValue(tcode: obj.tcode, obj.value)
             if case .int(let n) = d {
                 unitMult = Catalog.unitMultiplier(Double(n))
+                liveTelemetry.expire(unitMultiplier: unitMult)
                 if imperial != (unitMult != 1.0) { imperial = unitMult != 1.0 }
             }
         }
@@ -798,31 +812,43 @@ final class AppModel: ObservableObject {
                                     type: fmt.type, secret: fmt.secret, text: "unavailable",
                                     num: nil, rides: fmt.rides, groups: fmt.groups)
         }
-        if properties[key] != fmt {
-            properties[key] = fmt
+        if LiveScooterTelemetry.fastKeys.contains(key) || key == "3.10" || key == Self.movingKey {
+            liveTelemetry.record(fmt, unitMultiplier: unitMult)
+            if LiveScooterTelemetry.fastKeys.contains(key) { return fmt }
+        }
+        // A transient error must never replace a previously verified charge reading.
+        if key == "1.2", fmt.num == nil, storedProperties[key]?.num != nil { return fmt }
+        if storedProperties[key] != fmt {
+            storedProperties[key] = fmt
             if ["1.2", "1.7", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
         }
-        lastUpdate = AppModel.clock.string(from: Date())
         saveSnapshot()
         return fmt
     }
 
     /// Apply the properties carried by an unsolicited device push (change notifications).
     private func applyPush(_ objects: [Spec.ParsedObject]) {
-        for obj in objects where !(obj.siid == 3 && obj.piid == 5) {
-            _ = store(siid: obj.siid, piid: obj.piid, obj: obj)
+        let now = ProcessInfo.processInfo.systemUptime
+        for obj in objects where Catalog.names["\(obj.siid).\(obj.piid)"] != nil {
+            if store(obj).num != nil {
+                telemetrySchedule?.noteReport(siid: obj.siid, piid: obj.piid, at: now)
+            }
         }
     }
 
     // MARK: - Device info (BLE chip, no login)
 
     /// Read the BLE chip model and firmware from the info channel once connected.
-    private func readDeviceInfo(_ t: Transport) async {
+    private func readDeviceInfo(_ t: Transport, generation: Int) async -> DeviceInfo? {
         var info = DeviceInfo()
-        if let ble = try? await t.readGatt(0x0004) { info.bleVersion = AppModel.ascii(ble) }
-        if let chip = try? await t.infoQuery(3) { info.chip = AppModel.ascii(chip) }
-        if let mcu = try? await t.infoQuery(1) { info.mcuVersion = AppModel.ascii(mcu) }
-        if !info.isEmpty { deviceInfo = info }
+        // The GATT read is delivered on its own characteristic, independently of the info reply stream.
+        async let bleVersion = try? t.readGatt(0x0004)
+        guard alive(generation) else { return nil }
+        if let chip = try? await t.infoQuery(3, timeoutMs: 700) { info.chip = AppModel.ascii(chip) }
+        guard alive(generation) else { return nil }
+        if let mcu = try? await t.infoQuery(1, timeoutMs: 700) { info.mcuVersion = AppModel.ascii(mcu) }
+        if let ble = await bleVersion { info.bleVersion = AppModel.ascii(ble) }
+        return info.isEmpty ? nil : info
     }
 
     /// Printable ASCII only, trimmed — the info channel null-pads its strings.
@@ -834,7 +860,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Values (optimistic) + units
 
-    func num(_ key: String) -> Double? { properties[key]?.num }
+    func num(_ key: String) -> Double? { storedProperties[key]?.num ?? liveTelemetry.latestProperties[key]?.num }
 
     /// The value a control should show: what was just sent, else what the scooter reported.
     func intValue(_ key: String) -> Int? {
@@ -898,7 +924,7 @@ final class AppModel: ObservableObject {
         guard parts.count == 2 else { return }
         busyKeys.insert(key)
         defer {
-            if !pendingSets.contains(where: { $0.key == key }) {
+            if spec === self.spec, !pendingSets.contains(where: { $0.key == key }) {
                 busyKeys.remove(key)
                 pendingValues[key] = nil
             }
@@ -910,6 +936,7 @@ final class AppModel: ObservableObject {
         }
         do {
             let res = try await spec.set(siid: parts[0], piid: parts[1], typeCode: typeCode, value: valBytes)
+            guard spec === self.spec, !Task.isCancelled else { return }
             if res.ok {
                 addEvent("\(label) → \(value): accepted")
                 if key == "3.5" { refreshAll = true }
@@ -922,6 +949,7 @@ final class AppModel: ObservableObject {
                 await readOne(spec, parts[0], parts[1])
             }
         } catch {
+            guard spec === self.spec, !Task.isCancelled else { return }
             addEvent("\(label): error \(error)")
             controlMessage = "Could not change \(label.lowercased()): \(error)"
         }
@@ -965,8 +993,9 @@ final class AppModel: ObservableObject {
                                    label: Catalog.labels[key] ?? (fmt?.label ?? key),
                                    type: fmt?.type ?? "?", status: status, rawHex: rawHex, text: text)
             // A successful read of a known property also refreshes the normal table.
-            if let obj = obj, obj.status == 0, let fmt = fmt, properties[key] != fmt { properties[key] = fmt }
+            if let obj, obj.status == 0 { _ = store(obj) }
         } catch {
+            guard spec === self.spec, !Task.isCancelled else { return }
             reading = ProbeReading(id: probeSeq, time: time, key: key, label: Catalog.labels[key] ?? key,
                                    type: "?", status: -1, rawHex: "", text: "\(error)")
         }
@@ -979,11 +1008,13 @@ final class AppModel: ObservableObject {
             let (s, a) = pendingActions.removeFirst()
             do {
                 let res = try await spec.action(siid: s, aiid: a)
+                guard spec === self.spec, !Task.isCancelled else { return }
                 let msg = res.ok ? "Action \(s).\(a): accepted"
                     : "Action \(s).\(a): refused (\(res.status.map { "status \($0)" } ?? "no answer"))"
                 controlMessage = msg
                 addEvent(msg)
             } catch {
+                guard spec === self.spec, !Task.isCancelled else { return }
                 controlMessage = "Action \(s).\(a): \(error)"
                 addEvent("Action \(s).\(a): error \(error)")
             }
