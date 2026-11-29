@@ -7,7 +7,10 @@ public final class SpecClient {
     public let sk: [UInt8]
     public private(set) var appCounter: UInt32 = 0
     public var onPush: (@MainActor ([Spec.ParsedObject]) -> Void)?
-    private var deviceCounter: UInt32?
+    private var highestDeviceCounter: UInt32?
+    private var receivedDeviceCounters: UInt64 = 0
+    private var propertyReadings: [Int: PropertyReading] = [:]
+    private var lastPropertyPrune: UInt32 = 0
     private var pendingPackets: [(UInt16, [UInt8])] = []
     private var compactReadLimit: Int
     private var compactReadVerified = false
@@ -21,9 +24,19 @@ public final class SpecClient {
 
     public struct SetResult { public let ok: Bool; public let status: Int? }
 
+    private struct DeviceMessage {
+        let bytes: [UInt8]
+        let counter: UInt32
+    }
+
+    private struct PropertyReading {
+        let property: Spec.ParsedObject
+        let counter: UInt32
+    }
+
     /// One GET/SET transaction. One attempt, no retries (do not spam the device).
     private func transaction(frame: [UInt8], deadline: TimeInterval, compact: Bool = false,
-                             matches: ([UInt8]) -> Bool) async throws -> [UInt8]? {
+                             matches: ([UInt8]) -> Bool) async throws -> DeviceMessage? {
         try Task.checkCancellation()
         guard Self.now < deadline else { return nil }
         let payload = Spec.encApp(sk: sk, counter: appCounter, frame: frame)
@@ -68,8 +81,8 @@ public final class SpecClient {
             }
 
             if s == Spec.chNotify, let message = try await collectDeviceMessage(header: b, requestDeadline: deadline) {
-                if sentAll && message.count >= 6 && message[4] != 4 && matches(message) { return message }
-                let properties = Spec.parsePush(message)
+                if sentAll && message.bytes.count >= 6 && message.bytes[4] != 4 && matches(message.bytes) { return message }
+                let properties = reports(in: message)
                 if !properties.isEmpty { await onPush?(properties) }
             }
         }
@@ -78,7 +91,7 @@ public final class SpecClient {
 
     /// Collect a device CTR→frames message (ACKing as required) and decrypt it with
     /// the device's own counter. Shared by request replies and unsolicited pushes.
-    private func collectDeviceMessage(header b: [UInt8], requestDeadline: TimeInterval? = nil) async throws -> [UInt8]? {
+    private func collectDeviceMessage(header b: [UInt8], requestDeadline: TimeInterval? = nil) async throws -> DeviceMessage? {
         try Task.checkCancellation()
         guard b.count >= 6, b[0] == 0, b[1] == 0 else { return nil }
         if b[2] == 0x02 {
@@ -116,17 +129,55 @@ public final class SpecClient {
         return decrypt(payload2)
     }
 
-    private func decrypt(_ payload: [UInt8]) -> [UInt8]? {
+    private func decrypt(_ payload: [UInt8]) -> DeviceMessage? {
         guard payload.count >= 6 else { return nil }
-        let short = UInt32(Bytes.readU16le(payload, 0))
-        var counter = ((deviceCounter ?? 0) & 0xffff0000) | short
-        if let previous = deviceCounter, UInt64(counter) + 0x8000 < UInt64(previous) {
-            counter &+= 0x10000
+        let wireCounter = UInt16(Bytes.readU16le(payload, 0))
+        // Device replies can overtake reports that were encrypted and queued earlier.
+        // Resolve the low 16 bits relative to the latest authenticated message.
+        let counter: UInt32
+        let nextWindow: UInt64
+        if let highest = highestDeviceCounter {
+            let offset = Int(Int16(bitPattern: wireCounter &- UInt16(truncatingIfNeeded: highest)))
+            guard let candidate = UInt32(exactly: Int64(highest) + Int64(offset)) else { return nil }
+            counter = candidate
+            if offset <= 0 {
+                let age = -offset
+                guard age < UInt64.bitWidth else { return nil }
+                let bit = UInt64(1) << age
+                guard receivedDeviceCounters & bit == 0 else { return nil }
+                nextWindow = receivedDeviceCounters | bit
+            } else {
+                nextWindow = (receivedDeviceCounters << offset) | 1
+            }
+        } else {
+            counter = UInt32(wireCounter)
+            nextWindow = 1
         }
-        guard let message = Spec.decDev(sk: sk, counter: counter, ciphertext: Array(payload.dropFirst(2))),
-              deviceCounter.map({ counter > $0 }) ?? true else { return nil }
-        deviceCounter = counter
-        return message
+        guard let message = Spec.decDev(sk: sk, counter: counter, ciphertext: Array(payload.dropFirst(2))) else { return nil }
+        highestDeviceCounter = max(highestDeviceCounter ?? 0, counter)
+        receivedDeviceCounters = nextWindow
+        let windowSize = UInt32(UInt64.bitWidth)
+        // Forget readings whose counters can no longer be accepted. Prune once per window.
+        if counter >= lastPropertyPrune, counter - lastPropertyPrune >= windowSize {
+            let oldestEligible = counter - windowSize + 1
+            propertyReadings = propertyReadings.filter { $0.value.counter >= oldestEligible }
+            lastPropertyPrune = counter
+        }
+        return DeviceMessage(bytes: message, counter: counter)
+    }
+
+    /// Records a reading and returns the newer reading when this one arrives late.
+    private func record(_ property: Spec.ParsedObject, counter: UInt32) -> Spec.ParsedObject? {
+        let key = (property.siid << 16) | property.piid
+        if let latest = propertyReadings[key], latest.counter >= counter { return latest.property }
+        if property.status == 0, let value = property.value, !value.isEmpty {
+            propertyReadings[key] = PropertyReading(property: property, counter: counter)
+        }
+        return nil
+    }
+
+    private func reports(in message: DeviceMessage) -> [Spec.ParsedObject] {
+        Spec.parsePush(message.bytes).filter { record($0, counter: message.counter) == nil }
     }
 
     private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -146,7 +197,7 @@ public final class SpecClient {
         let deadline = Self.now + Double(timeoutMs) / 1000
         while let (s, b) = await nextPacket(until: deadline) {
             if s == Spec.chNotify, let message = try await collectDeviceMessage(header: b) {
-                let properties = Spec.parsePush(message)
+                let properties = reports(in: message)
                 if !properties.isEmpty { return properties }
             }
         }
@@ -169,7 +220,9 @@ public final class SpecClient {
                 return property
             }
             let message = try await transaction(frame: frame, deadline: deadline, compact: compact) { property(in: $0) != nil }
-            return message.flatMap { property(in: $0) }
+            guard let message, let property = property(in: message.bytes) else { return nil }
+            // A matching GET is a successful transaction even when a report contains a newer reading.
+            return record(property, counter: message.counter) ?? property
         }
         // A GET has 11 plaintext bytes, 6 bytes of CCM overhead/counter and a 4-byte SINGLE header.
         if tid == nil, compactReadLimit >= 21 {
@@ -192,12 +245,17 @@ public final class SpecClient {
     }
 
     /// Write one property (op=0).
-    public func set(siid: Int, piid: Int, typeCode: Int, value: [UInt8], tid: Int = 1, timeoutMs: Int = 8000) async throws -> SetResult {
-        let frame = Spec.buildFrame([Spec.Request(siid: siid, piid: piid, typeCode: typeCode, value: value)], tid: tid, op: 0)
-        let pt = try await transaction(frame: frame, deadline: Self.now + Double(timeoutMs) / 1000) { $0.count >= 6 && $0[4] == 1 }
-        guard let pt = pt else { return SetResult(ok: false, status: nil) }
-        let (objects, _) = Spec.parseSetResponse(pt)
-        guard let obj = objects.first(where: { $0.siid == siid && $0.piid == piid }) ?? objects.first else {
+    public func set(siid: Int, piid: Int, typeCode: Int, value: [UInt8], tid: Int? = nil, timeoutMs: Int = 8000) async throws -> SetResult {
+        let identifier = tid ?? Int(appCounter % 65_535) + 1
+        let frame = Spec.buildFrame([Spec.Request(siid: siid, piid: piid, typeCode: typeCode, value: value)],
+                                    tid: identifier, op: 0)
+        func property(in message: [UInt8]) -> Spec.ParsedObject? {
+            let (objects, op) = Spec.parseSetResponse(message)
+            guard op == 1, Bytes.readU16le(message, 2) == (identifier & 0xffff) else { return nil }
+            return objects.first { $0.siid == siid && $0.piid == piid }
+        }
+        let reply = try await transaction(frame: frame, deadline: Self.now + Double(timeoutMs) / 1000) { property(in: $0) != nil }
+        guard let reply, let obj = property(in: reply.bytes) else {
             return SetResult(ok: false, status: nil)
         }
         return SetResult(ok: obj.status == 0, status: obj.status)
@@ -212,7 +270,7 @@ public final class SpecClient {
             Spec.parseSetResponse(message).objects.contains { $0.siid == siid && $0.piid == aiid }
         }
         guard let pt = pt else { return SetResult(ok: false, status: nil) }
-        let (objects, _) = Spec.parseSetResponse(pt)
+        let (objects, _) = Spec.parseSetResponse(pt.bytes)
         guard let obj = objects.first else { return SetResult(ok: false, status: nil) }
         return SetResult(ok: obj.status == 0, status: obj.status)
     }

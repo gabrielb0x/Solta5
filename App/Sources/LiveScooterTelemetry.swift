@@ -23,6 +23,7 @@ final class LiveScooterTelemetry: ObservableObject {
     private let freshness: TimeInterval = 3
 
     @Published private(set) var reading = Reading()
+    let performanceHistory = PerformanceHistory()
     private(set) var latestProperties: [String: FormattedProperty] = [:]
     private var receivedAt: [String: TimeInterval] = [:]
     private var speedKph: Double?
@@ -105,6 +106,8 @@ final class LiveScooterTelemetry: ObservableObject {
             next.estimatedHeatLossWatts = nil
             next.estimatedTemperatureRiseCelsius = nil
         }
+        performanceHistory.record(batteryWatts: next.electricalWatts, averageSpeedKph: recentSpeedKph,
+                                  temperatureRiseCelsius: next.estimatedTemperatureRiseCelsius, at: now)
         publish(next)
     }
 

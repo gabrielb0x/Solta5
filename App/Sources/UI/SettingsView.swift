@@ -81,6 +81,7 @@ struct SettingsView: View {
                     RowLabel(title: "Remove PIN", icon: "lock.open")
                 }
                 .foregroundStyle(Theme.bad)
+                .tint(Theme.bad)
             }
         } header: {
             Text("Security")
@@ -106,6 +107,7 @@ struct SettingsView: View {
                     RowLabel(title: "Sign out", icon: "rectangle.portrait.and.arrow.right")
                 }
                 .foregroundStyle(Theme.bad)
+                .tint(Theme.bad)
             } else {
                 Button { showLogin = true } label: {
                     RowLabel(title: "Sign in with Xiaomi", subtitle: "Password or QR code", icon: "person.badge.key.fill")
@@ -183,6 +185,11 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section("About") {
             LabeledContent("Version", value: version)
+            NavigationLink {
+                ChangelogView()
+            } label: {
+                RowLabel(title: "Changelog", icon: "doc.text")
+            }
             Text("Unsigned build — install with AltStore, SideStore or Sideloadly. Solta5 never touches the firmware.")
                 .font(.footnote)
                 .foregroundStyle(Theme.dim)

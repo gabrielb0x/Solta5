@@ -72,7 +72,7 @@ struct LoginCaptcha: Equatable {
 }
 
 enum AppTab: Hashable {
-    case home, scooter, trips, settings
+    case home, scooter, performance, trips, settings
 }
 
 @MainActor
@@ -105,6 +105,7 @@ final class AppModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var statusMessage = ""
     let liveTelemetry = LiveScooterTelemetry()
+    var performanceHistory: PerformanceHistory { liveTelemetry.performanceHistory }
     @Published private var storedProperties: [String: FormattedProperty] = [:]
     var properties: [String: FormattedProperty] {
         storedProperties.merging(liveTelemetry.latestProperties) { _, live in live }
@@ -150,6 +151,7 @@ final class AppModel: ObservableObject {
     private var unitMult = 1.0
     private var eventSeq = 0
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
+    private var pendingReadbacks: [String: (due: TimeInterval, canRetry: Bool)] = [:]
     /// Ad-hoc reads queued by the developer explorer, served by the poll loop.
     private var pendingProbes: [(Int, Int)] = []
     /// Ad-hoc actions (op=5) queued by the developer explorer.
@@ -204,7 +206,7 @@ final class AppModel: ObservableObject {
             .store(in: &cancellables)
         ble.linkLost
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.handleLinkLost() }
+            .sink { [weak self] id in self?.handleLinkLost(id) }
             .store(in: &cancellables)
     }
 
@@ -479,7 +481,7 @@ final class AppModel: ObservableObject {
     }
 
     func deleteProfile(_ profile: ScooterProfile) {
-        if currentProfile?.id == profile.id && phase == .ready { disconnect() }
+        if currentProfile?.id == profile.id, [.connecting, .login, .ready].contains(phase) { disconnect() }
         profiles.removeAll { $0.id == profile.id }
         saveProfiles()
         if currentProfile?.id == profile.id { currentProfile = nil }
@@ -615,6 +617,7 @@ final class AppModel: ObservableObject {
 
     private func tearDownSession() {
         saveSnapshot(force: true)
+        performanceHistory.finish(at: ProcessInfo.processInfo.systemUptime)
         generation += 1
         pollTask?.cancel()
         pollTask = nil
@@ -624,6 +627,7 @@ final class AppModel: ObservableObject {
         spec = nil
         liveTelemetry.reset()
         pendingSets.removeAll()
+        pendingReadbacks.removeAll()
         pendingProbes.removeAll()
         pendingActions.removeAll()
         pendingValues.removeAll()
@@ -632,8 +636,8 @@ final class AppModel: ObservableObject {
     }
 
     /// The scooter dropped the link (switched off, out of range, Bluetooth off).
-    private func handleLinkLost() {
-        guard phase == .ready else { return }
+    private func handleLinkLost(_ id: UUID) {
+        guard phase == .ready, id.uuidString == currentProfile?.id else { return }
         tearDownSession()
         setStatus(.idle, "")
         notice = "Connection to \(currentProfile?.name ?? "the scooter") lost — reconnecting when it's back in range."
@@ -679,6 +683,7 @@ final class AppModel: ObservableObject {
         generation += 1
         let gen = generation
         telemetrySchedule = Self.makeTelemetrySchedule()
+        performanceHistory.begin(at: ProcessInfo.processInfo.systemUptime)
         client.onPush = { [weak self, weak client] objects in
             guard let self, let client, client === self.spec, self.livePush, self.alive(gen) else { return }
             self.applyPush(objects)
@@ -735,13 +740,11 @@ final class AppModel: ObservableObject {
         await readOne(spec, 3, 5, timeoutMs: 800)
         if autoCruise && alive(gen) { await applyAutoCruise(spec) }
         while alive(gen) {
-            await applyPendingSets(spec)
-            await applyPendingProbes(spec)
-            await applyPendingActions(spec)
+            await applyPendingWork(spec)
             guard alive(gen) else { return }
 
             let now = ProcessInfo.processInfo.systemUptime
-            telemetrySchedule?.setRideMode(rideMode, at: now)
+            telemetrySchedule?.setRideMode(rideMode || tab == .performance, at: now)
             if refreshAll {
                 refreshAll = false
                 telemetrySchedule?.refreshBackground(at: now)
@@ -847,7 +850,8 @@ final class AppModel: ObservableObject {
         if let chip = try? await t.infoQuery(3, timeoutMs: 700) { info.chip = AppModel.ascii(chip) }
         guard alive(generation) else { return nil }
         if let mcu = try? await t.infoQuery(1, timeoutMs: 700) { info.mcuVersion = AppModel.ascii(mcu) }
-        if let ble = await bleVersion { info.bleVersion = AppModel.ascii(ble) }
+        let version = await bleVersion
+        info.bleVersion = version.flatMap(AppModel.ascii)
         return info.isEmpty ? nil : info
     }
 
@@ -906,16 +910,49 @@ final class AppModel: ObservableObject {
 
     private func enqueue(key: String, typeCode: Int, value: Int) {
         pendingSets.removeAll { $0.key == key }       // the latest tap wins
+        pendingReadbacks.removeValue(forKey: key)
         pendingSets.append((key: key, typeCode: typeCode, value: value))
         pendingValues[key] = value
         busyKeys.insert(key)
         controlMessage = nil
     }
 
-    private func applyPendingSets(_ spec: SpecClient) async {
-        while !pendingSets.isEmpty, spec === self.spec {
+    /// Leave a turn for the data scheduler between queued requests.
+    private func applyPendingWork(_ spec: SpecClient) async {
+        guard spec === self.spec else { return }
+        if !pendingSets.isEmpty {
             let item = pendingSets.removeFirst()
             await performSet(spec, key: item.key, typeCode: item.typeCode, value: item.value)
+        } else if let next = pendingReadbacks.min(by: { $0.value.due < $1.value.due }),
+                  next.value.due <= ProcessInfo.processInfo.systemUptime {
+            pendingReadbacks.removeValue(forKey: next.key)
+            await readBack(spec, key: next.key, canRetry: next.value.canRetry)
+        } else if !pendingProbes.isEmpty {
+            let (siid, piid) = pendingProbes.removeFirst()
+            await readProbe(spec, siid, piid)
+        } else if !pendingActions.isEmpty {
+            let (siid, aiid) = pendingActions.removeFirst()
+            await performAction(spec, siid: siid, aiid: aiid)
+        }
+    }
+
+    private func finishControl(_ spec: SpecClient, key: String) {
+        guard spec === self.spec, pendingReadbacks[key] == nil,
+              !pendingSets.contains(where: { $0.key == key }) else { return }
+        busyKeys.remove(key)
+        pendingValues[key] = nil
+    }
+
+    private func readBack(_ spec: SpecClient, key: String, canRetry: Bool) async {
+        defer { finishControl(spec, key: key) }
+        let parts = key.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 2 else { return }
+        let reading = await readOne(spec, parts[0], parts[1], timeoutMs: 1_000)
+        guard spec === self.spec, key == "3.5" else { return }
+        if reading?.num != nil {
+            refreshAll = true
+        } else if canRetry, !pendingSets.contains(where: { $0.key == key }) {
+            pendingReadbacks[key] = (ProcessInfo.processInfo.systemUptime + 0.25, false)
         }
     }
 
@@ -923,30 +960,25 @@ final class AppModel: ObservableObject {
         let parts = key.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 2 else { return }
         busyKeys.insert(key)
-        defer {
-            if spec === self.spec, !pendingSets.contains(where: { $0.key == key }) {
-                busyKeys.remove(key)
-                pendingValues[key] = nil
-            }
-        }
+        defer { finishControl(spec, key: key) }
         let label = Catalog.labels[key] ?? key
         guard let valBytes = Catalog.encode(value, tcode: typeCode) else {
             controlMessage = "Solta5 can't change \(label.lowercased()) (unsupported value type)."
             return
         }
         do {
-            let res = try await spec.set(siid: parts[0], piid: parts[1], typeCode: typeCode, value: valBytes)
+            let res = try await spec.set(siid: parts[0], piid: parts[1], typeCode: typeCode, value: valBytes, timeoutMs: 2_500)
             guard spec === self.spec, !Task.isCancelled else { return }
             if res.ok {
                 addEvent("\(label) → \(value): accepted")
-                if key == "3.5" { refreshAll = true }
-                await sleep(250)
-                await readOne(spec, parts[0], parts[1])
+                if !pendingSets.contains(where: { $0.key == key }) {
+                    // Give the scooter time to apply its setting while telemetry continues.
+                    pendingReadbacks[key] = (ProcessInfo.processInfo.systemUptime + 0.25, key == "3.5")
+                }
             } else {
                 let why = res.status.map { "status \($0)" } ?? "no answer"
                 addEvent("\(label) → \(value): refused (\(why))")
                 controlMessage = "The scooter refused to change \(label.lowercased()) (\(why))."
-                await readOne(spec, parts[0], parts[1])
             }
         } catch {
             guard spec === self.spec, !Task.isCancelled else { return }
@@ -964,13 +996,6 @@ final class AppModel: ObservableObject {
         pendingProbes.append((siid, piid))
     }
 
-    private func applyPendingProbes(_ spec: SpecClient) async {
-        while !pendingProbes.isEmpty, spec === self.spec {
-            let (s, p) = pendingProbes.removeFirst()
-            await readProbe(spec, s, p)
-        }
-    }
-
     /// Read one property and record it in `probeLog` (secrets stay masked by `format`).
     private func readProbe(_ spec: SpecClient, _ siid: Int, _ piid: Int) async {
         let key = "\(siid).\(piid)"
@@ -978,7 +1003,7 @@ final class AppModel: ObservableObject {
         probeSeq += 1
         let reading: ProbeReading
         do {
-            let obj = try await spec.get(siid: siid, piid: piid)
+            let obj = try await spec.get(siid: siid, piid: piid, timeoutMs: 1_200)
             guard spec === self.spec else { return }
             let fmt = obj.map { Catalog.format(siid: siid, piid: piid, tcode: $0.tcode, value: $0.value ?? [], unitMult: unitMult) }
             let status = obj?.status ?? -1
@@ -1003,21 +1028,18 @@ final class AppModel: ObservableObject {
         if probeLog.count > 60 { probeLog.removeLast(probeLog.count - 60) }
     }
 
-    private func applyPendingActions(_ spec: SpecClient) async {
-        while !pendingActions.isEmpty, spec === self.spec {
-            let (s, a) = pendingActions.removeFirst()
-            do {
-                let res = try await spec.action(siid: s, aiid: a)
-                guard spec === self.spec, !Task.isCancelled else { return }
-                let msg = res.ok ? "Action \(s).\(a): accepted"
-                    : "Action \(s).\(a): refused (\(res.status.map { "status \($0)" } ?? "no answer"))"
-                controlMessage = msg
-                addEvent(msg)
-            } catch {
-                guard spec === self.spec, !Task.isCancelled else { return }
-                controlMessage = "Action \(s).\(a): \(error)"
-                addEvent("Action \(s).\(a): error \(error)")
-            }
+    private func performAction(_ spec: SpecClient, siid: Int, aiid: Int) async {
+        do {
+            let res = try await spec.action(siid: siid, aiid: aiid, timeoutMs: 2_500)
+            guard spec === self.spec, !Task.isCancelled else { return }
+            let msg = res.ok ? "Action \(siid).\(aiid): accepted"
+                : "Action \(siid).\(aiid): refused (\(res.status.map { "status \($0)" } ?? "no answer"))"
+            controlMessage = msg
+            addEvent(msg)
+        } catch {
+            guard spec === self.spec, !Task.isCancelled else { return }
+            controlMessage = "Action \(siid).\(aiid): \(error)"
+            addEvent("Action \(siid).\(aiid): error \(error)")
         }
     }
 
@@ -1106,5 +1128,4 @@ final class AppModel: ObservableObject {
         Bytes.hex(sha256(Array(s.utf8)))
     }
 
-    private func sleep(_ ms: Int) async { try? await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000) }
 }

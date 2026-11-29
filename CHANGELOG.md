@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.8.0] — 2026-11-29
+
+### Performance
+
+- The new Performance tab shows live battery power, average speed and motor heat estimates. It charts the last two minutes and keeps session peaks visible after disconnecting.
+- The chart refreshes once per second while live values update when data arrives. Gaps show when readings are unavailable.
+
+### App and Bluetooth
+
+- Read the release history offline in **Settings → About → Changelog**.
+- The Disconnect icon and label use the destructive action color with any accent.
+- Live telemetry gets a turn between queued commands, including while a setting is waiting to be verified.
+- Bluetooth accepts authenticated reports that arrived out of order and keeps newer readings when an older report follows them.
+
 ## [1.7.0] — 2026-11-27
 
 ### Live dashboard

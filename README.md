@@ -15,7 +15,7 @@ safe controls.
   against canonical vectors. Your scooter is recognised by the MAC in its
   MiBeacon advertisement; the app connects automatically when it is switched on
   nearby and reconnects if the link drops.
-- **Native Liquid Glass tab bar** (Home · Scooter · Trips · Settings) that
+- **Native Liquid Glass tab bar** (Home · Scooter · Performance · Trips · Settings) that
   shrinks while you scroll, with the scooter's live status — battery, range and a
   cruise-control button — riding above it on every tab.
 - **Home**: battery percentage reported by the scooter, range, cruise control,
@@ -35,8 +35,12 @@ safe controls.
 - **Appearance & Display**: choose your accent, backdrop, glass material,
   battery gauge, speed precision, visible dashboard metrics and tab bar
   behavior. Changes preview immediately and are saved on the phone.
+- **Performance**: inspect live readings, session peaks and the last two minutes
+  of battery power, average speed and estimated motor heating. The last session
+  stays visible until the next connection while the app is open.
 - **Ride mode**: full-screen speed with priority Bluetooth reads, live battery
   power, estimated motor heating, hold-to-lock, and a screen that stays awake.
+- **Changelog**: read the bundled release history under Settings → About.
 
 ### Live measurements on Scooter 5 Pro
 

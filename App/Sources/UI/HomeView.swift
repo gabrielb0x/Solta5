@@ -54,7 +54,10 @@ struct HomeView: View {
                 Menu {
                     Button(role: .destructive) { model.disconnect() } label: {
                         Label("Disconnect", systemImage: "xmark.circle")
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(Theme.bad)
                     }
+                    .tint(Theme.bad)
                 } label: {
                     Image(systemName: "ellipsis")
                 }

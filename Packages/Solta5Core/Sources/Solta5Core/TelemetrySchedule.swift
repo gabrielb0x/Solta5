@@ -114,6 +114,7 @@ public struct TelemetrySchedule {
             }
             if let report = entry.lastReport, report >= started {
                 entry.due = max(entry.due, report + reportLease(for: entry.target))
+                entry.consecutiveMisses = 0
             }
             priority[read.index] = entry
             priorityBurst = min(priorityBurst + 1, 10)

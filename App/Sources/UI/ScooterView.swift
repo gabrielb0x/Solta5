@@ -92,15 +92,19 @@ private struct ScooterForm: View {
             }
             .foregroundStyle(Theme.ink)
             if live {
-                Button { model.disconnect() } label: {
+                Button(role: .destructive) { model.disconnect() } label: {
                     RowLabel(title: "Disconnect", icon: "xmark.circle")
+                        .symbolRenderingMode(.monochrome)
+                        .foregroundStyle(Theme.bad)
                 }
-                .foregroundStyle(Theme.ink)
+                .tint(Theme.bad)
             }
             Button(role: .destructive) { confirmForget = true } label: {
                 RowLabel(title: "Forget this scooter", icon: "trash")
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(Theme.bad)
             }
-            .foregroundStyle(Theme.bad)
+            .tint(Theme.bad)
         }
     }
 }

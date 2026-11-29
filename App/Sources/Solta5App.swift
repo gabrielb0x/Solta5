@@ -17,7 +17,7 @@ struct Solta5App: App {
     }
 }
 
-/// The system Liquid Glass tab bar: four destinations, minimised while scrolling,
+/// The system Liquid Glass tab bar, minimised while scrolling,
 /// with the scooter's live status riding above it as the bottom accessory.
 struct RootView: View {
     @EnvironmentObject var model: AppModel
@@ -30,6 +30,9 @@ struct RootView: View {
             }
             Tab("Scooter", systemImage: "scooter", value: AppTab.scooter) {
                 ScooterView()
+            }
+            Tab("Performance", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.performance) {
+                PerformanceView()
             }
             Tab("Trips", systemImage: "road.lanes", value: AppTab.trips) {
                 TripsView()
