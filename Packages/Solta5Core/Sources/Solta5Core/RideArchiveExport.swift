@@ -200,7 +200,7 @@ public enum RideArchiveExport {
 
         private static func spreadsheetText(_ text: String) -> String {
             let firstContent = text.drop(while: { $0.isWhitespace || $0 == "\u{FEFF}" }).first
-            let startsWithControl = text.first?.unicodeScalars.first.map { $0.value < 0x20 } ?? false
+            let startsWithControl = text.unicodeScalars.first.map { $0.value < 0x20 } ?? false
             if startsWithControl || firstContent.map({ "=+-@＝＋－＠".contains($0) }) == true {
                 return "'" + text
             }
