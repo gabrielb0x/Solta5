@@ -892,7 +892,7 @@ private struct RecordedRideTrendView: View {
     private func chart(_ plots: [RecordedRidePlot], comparison: Bool) -> some View {
         let duration = plots.map(\.duration).max() ?? 0
         let axis: ClosedRange<Double> = comparison ? 0...100 : axisRange(for: plots.first)
-        Chart {
+        return Chart {
             ForEach(plots.indices, id: \.self) { index in
                 marks(for: plots[index], index: index, comparison: comparison)
             }
