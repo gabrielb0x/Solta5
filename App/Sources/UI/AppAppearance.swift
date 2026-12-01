@@ -1,19 +1,90 @@
+import CoreGraphics
+import Foundation
 import SwiftUI
 
 struct AppAppearance: Codable, Equatable {
-    enum Accent: String, Codable, CaseIterable, Identifiable {
-        case white, glacier, mint, amber, rose
+    enum Accent: Codable, Hashable {
+        case preset(Preset)
+        case custom(RGB)
 
-        var id: Self { self }
-        var title: String { rawValue.capitalized }
+        enum Preset: String, Codable, CaseIterable, Identifiable {
+            case white, glacier, mint, amber, rose
 
-        var color: Color {
+            var id: Self { self }
+            var title: String { rawValue.capitalized }
+
+            var rgb: RGB {
+                switch self {
+                case .white: RGB(red: 1, green: 1, blue: 1)
+                case .glacier: RGB(red: 0.50, green: 0.80, blue: 1)
+                case .mint: RGB(red: 0.47, green: 0.92, blue: 0.73)
+                case .amber: RGB(red: 1, green: 0.78, blue: 0.43)
+                case .rose: RGB(red: 1, green: 0.64, blue: 0.74)
+                }
+            }
+        }
+
+        struct RGB: Codable, Hashable {
+            let red: Double
+            let green: Double
+            let blue: Double
+
+            init(red: Double, green: Double, blue: Double) {
+                self.red = max(0, min(1, red))
+                self.green = max(0, min(1, green))
+                self.blue = max(0, min(1, blue))
+            }
+
+            init?(_ color: CGColor) {
+                guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+                      let components = color.converted(to: sRGB, intent: .relativeColorimetric, options: nil)?.components,
+                      components.count >= 3 else { return nil }
+                self.init(red: Double(components[0]), green: Double(components[1]), blue: Double(components[2]))
+            }
+
+            var cgColor: CGColor {
+                CGColor(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: 1)
+            }
+            var color: Color { Color(.sRGB, red: red, green: green, blue: blue) }
+
+            var readableColor: Color {
+                func linear(_ channel: Double) -> Double {
+                    if channel <= 0.04045 { return channel / 12.92 }
+                    return pow((channel + 0.055) / 1.055, 2.4)
+                }
+                let r = linear(red), g = linear(green), b = linear(blue)
+                let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                // Lift dark color choices for foreground use on the app's dark glass.
+                let minimumLuminance = 0.34
+                guard luminance < minimumLuminance else { return color }
+                let lift = (minimumLuminance - luminance) / (1 - luminance)
+                return Color(.sRGBLinear, red: r + (1 - r) * lift, green: g + (1 - g) * lift, blue: b + (1 - b) * lift)
+            }
+        }
+
+        var rgb: RGB {
             switch self {
-            case .white: .white
-            case .glacier: Color(red: 0.50, green: 0.80, blue: 1)
-            case .mint: Color(red: 0.47, green: 0.92, blue: 0.73)
-            case .amber: Color(red: 1, green: 0.78, blue: 0.43)
-            case .rose: Color(red: 1, green: 0.64, blue: 0.74)
+            case .preset(let preset): preset.rgb
+            case .custom(let rgb): rgb
+            }
+        }
+
+        var color: Color { rgb.readableColor }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let preset = try? container.decode(Preset.self) {
+                self = .preset(preset)
+            } else {
+                self = .custom(try container.decode(RGB.self))
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .preset(let preset): try container.encode(preset)
+            case .custom(let rgb): try container.encode(rgb)
             }
         }
     }
@@ -38,11 +109,38 @@ struct AppAppearance: Codable, Equatable {
         var id: Self { self }
         var title: String { rawValue.capitalized }
 
-        func effect(accent: Accent) -> Glass {
+        func effect(tint: Color) -> Glass {
             switch self {
             case .frosted: .regular
             case .clear: .clear
-            case .tinted: .regular.tint(accent.color.opacity(0.26))
+            case .tinted: .regular.tint(tint)
+            }
+        }
+    }
+
+    enum NavigationTab: String, CaseIterable, Identifiable {
+        case home, scooter, performance, trips, settings
+
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+
+        var icon: String {
+            switch self {
+            case .home: "gauge.with.dots.needle.67percent"
+            case .scooter: "scooter"
+            case .performance: "chart.line.uptrend.xyaxis"
+            case .trips: "road.lanes"
+            case .settings: "gearshape"
+            }
+        }
+
+        var destination: AppTab {
+            switch self {
+            case .home: .home
+            case .scooter: .scooter
+            case .performance: .performance
+            case .trips: .trips
+            case .settings: .settings
             }
         }
     }
@@ -76,9 +174,10 @@ struct AppAppearance: Codable, Equatable {
         }
     }
 
-    var accent: Accent = .white
+    var accent: Accent = .preset(.white)
     var backdrop: Backdrop = .midnight
     var glass: GlassTreatment = .frosted
+    private var glassTintStrength: Double?
     var batteryGauge: BatteryGauge = .ring
     var speedPrecision: SpeedPrecision = .automatic
     var dashboardPower = true
@@ -90,6 +189,38 @@ struct AppAppearance: Codable, Equatable {
     var rideTrip = true
     var tabScooterStatus = true
     var minimizeTabBar = true
+    private var tabOrder: [String]?
+
+    static let glassTintRange = 0.0...0.45
+    private static let defaultGlassTint = 0.26
+
+    init() {}
+
+    var glassTintOpacity: Double {
+        get { glassTintStrength ?? Self.defaultGlassTint }
+        set {
+            let strength = min(Self.glassTintRange.upperBound, max(Self.glassTintRange.lowerBound, newValue))
+            glassTintStrength = strength == Self.defaultGlassTint ? nil : strength
+        }
+    }
+
+    var glassEffect: Glass { glass.effect(tint: accent.rgb.color.opacity(glassTintOpacity)) }
+
+    var navigationTabs: [NavigationTab] {
+        let savedTabs = (tabOrder ?? []).compactMap(NavigationTab.init(rawValue:))
+        var included = Set<NavigationTab>()
+        return (savedTabs + NavigationTab.allCases).filter { included.insert($0).inserted }
+    }
+
+    mutating func moveTabs(from offsets: IndexSet, to destination: Int) {
+        var reordered = navigationTabs
+        reordered.move(fromOffsets: offsets, toOffset: destination)
+        tabOrder = reordered == NavigationTab.allCases ? nil : reordered.map(\.rawValue)
+    }
+
+    mutating func resetTabOrder() {
+        tabOrder = nil
+    }
 }
 
 @MainActor

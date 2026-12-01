@@ -35,6 +35,10 @@
     <string>Solta5 connects to your scooter over Bluetooth to read its telemetry and send controls.</string>
     <key>NSBluetoothPeripheralUsageDescription</key>
     <string>Solta5 connects to your scooter over Bluetooth to read its telemetry and send controls.</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>bluetooth-central</string>
+    </array>
     <key>UISupportedInterfaceOrientations</key>
     <array>
         <string>UIInterfaceOrientationPortrait</string>

@@ -163,8 +163,9 @@ struct GroupTitle: View {
     }
 }
 
-/// Square quick control (tail light, lock…): white when on, Liquid Glass when off.
+/// Square quick control (tail light, lock…) on a native glass button.
 struct ControlTile: View {
+    @Environment(\.appAppearance) private var appearance
     var icon: String
     var title: String
     var isOn: Bool?
@@ -175,31 +176,29 @@ struct ControlTile: View {
 
     var body: some View {
         let on = isOn == true
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Image(systemName: icon)
                         .font(.title3.weight(.semibold))
+                        .foregroundStyle(on ? appearance.accent.color : Theme.ink)
                         .contentTransition(.symbolEffect(.replace))
                     Spacer()
-                    if busy { ProgressView().controlSize(.small).tint(on ? .black : .white) }
+                    if busy { ProgressView().controlSize(.small) }
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold))
                     Text(isOn.map { $0 ? onText : offText } ?? "—")
                         .font(.caption)
-                        .foregroundStyle(on ? Color.black.opacity(0.6) : Theme.dim)
+                        .foregroundStyle(on ? appearance.accent.color : Theme.dim)
                 }
             }
-            .foregroundStyle(on ? Color.black : Theme.ink)
+            .foregroundStyle(Theme.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background { if on { shape.fill(Color.white) } }
-            .contentShape(shape)
+            .padding(.vertical, 8)
         }
-        .buttonStyle(.plain)
-        .appGlass(in: shape, interactive: true)
+        .glassButton()
+        .buttonBorderShape(.roundedRectangle)
         .disabled(isOn == nil)
         .animation(.easeInOut(duration: 0.2), value: on)
         .sensoryFeedback(.selection, trigger: on)

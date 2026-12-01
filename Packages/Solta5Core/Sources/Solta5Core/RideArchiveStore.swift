@@ -1,0 +1,270 @@
+import Foundation
+
+/// Local, append-only ride storage. Confine an instance to one actor or serial queue.
+public final class RideArchiveStore {
+    public enum ArchiveError: LocalizedError {
+        case alreadyRecording
+        case notRecording
+        case invalidDate
+        case invalidSample
+        case invalidArchive
+
+        public var errorDescription: String? {
+            switch self {
+            case .alreadyRecording: return "A ride is already being recorded."
+            case .notRecording: return "There is no active recording."
+            case .invalidDate: return "The recording timestamp is invalid."
+            case .invalidSample: return "The reading could not be saved."
+            case .invalidArchive: return "This ride archive could not be opened."
+            }
+        }
+    }
+
+    private struct Header: Codable {
+        let version: Int
+        let id: UUID
+        let startedAt: Date
+    }
+
+    private enum Row: Codable {
+        case start(Header)
+        case reading(RideTelemetrySample)
+        case stop(Date)
+    }
+
+    private struct Index: Codable {
+        let fileSize: Int
+        let summary: RideArchiveSummary
+    }
+
+    private final class Recording {
+        let header: Header
+        let handle: FileHandle
+        var sampleCount = 0
+        var lastSampleAt: Date?
+        var lastCheckpoint = ProcessInfo.processInfo.systemUptime
+
+        init(header: Header, handle: FileHandle) {
+            self.header = header
+            self.handle = handle
+        }
+    }
+
+    private static let version = 1
+    private static let maxRowSize = 1_048_576
+    private let directory: URL
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+    private var active: Recording?
+
+    public init(directory: URL) {
+        self.directory = directory
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+    }
+
+    deinit {
+        if let active {
+            try? active.handle.synchronize()
+            try? active.handle.close()
+        }
+    }
+
+    public var activeSummary: RideArchiveSummary? {
+        active.map { summary($0.header, endedAt: nil, sampleCount: $0.sampleCount, interrupted: false) }
+    }
+
+    public func archiveURL(for id: UUID) -> URL {
+        directory.appendingPathComponent(id.uuidString).appendingPathExtension("jsonl")
+    }
+
+    @discardableResult
+    public func begin(at date: Date = Date()) throws -> RideArchiveSummary {
+        guard active == nil else { throw ArchiveError.alreadyRecording }
+        guard date.timeIntervalSinceReferenceDate.isFinite else { throw ArchiveError.invalidDate }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let header = Header(version: Self.version, id: UUID(), startedAt: date)
+        let url = archiveURL(for: header.id)
+        try encoded(.start(header)).write(to: url, options: Self.protected([.withoutOverwriting]))
+        let handle = try FileHandle(forWritingTo: url)
+        do {
+            try handle.seekToEnd()
+            try handle.synchronize()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        active = Recording(header: header, handle: handle)
+        return summary(header, endedAt: nil, sampleCount: 0, interrupted: false)
+    }
+
+    public func append(_ sample: RideTelemetrySample) throws {
+        guard let active else { throw ArchiveError.notRecording }
+        guard sample.canArchive else { throw ArchiveError.invalidSample }
+        let bytes = try encoded(.reading(sample))
+        do {
+            // Write each row directly. Only the OS buffers the stream between checkpoints.
+            try active.handle.write(contentsOf: bytes)
+            active.sampleCount += 1
+            active.lastSampleAt = max(active.lastSampleAt ?? sample.recordedAt, sample.recordedAt)
+            if ProcessInfo.processInfo.systemUptime - active.lastCheckpoint >= 1 { try checkpoint() }
+        } catch {
+            // A failed write can leave a partial row. Never append more rows to that file.
+            try? active.handle.close()
+            self.active = nil
+            throw error
+        }
+    }
+
+    /// Synchronize already-written rows without ending the active ride.
+    public func checkpoint() throws {
+        guard let active else { return }
+        try active.handle.synchronize()
+        active.lastCheckpoint = ProcessInfo.processInfo.systemUptime
+    }
+
+    @discardableResult
+    public func finish(at date: Date = Date()) throws -> RideArchiveSummary? {
+        guard let active else { return nil }
+        guard date.timeIntervalSinceReferenceDate.isFinite else { throw ArchiveError.invalidDate }
+        defer {
+            try? active.handle.close()
+            self.active = nil
+        }
+        let end = max(date, active.header.startedAt, active.lastSampleAt ?? active.header.startedAt)
+        try active.handle.write(contentsOf: encoded(.stop(end)))
+        try active.handle.synchronize()
+        let result = summary(active.header, endedAt: end, sampleCount: active.sampleCount, interrupted: false)
+        cache(result, size: try? fileSize(archiveURL(for: result.id)))
+        return result
+    }
+
+    /// Reads the closed rides, newest end first. A ride with no footer is recovered as interrupted.
+    public func summaries() throws -> [RideArchiveSummary] {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        let files = try FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: .skipsHiddenFiles
+        )
+        var archives: [RideArchiveSummary] = []
+        for url in files where url.pathExtension == "jsonl" {
+            guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent), id != active?.header.id,
+                  (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
+            let size = try fileSize(url)
+            if let index = try? decoder.decode(Index.self, from: Data(contentsOf: indexURL(for: id))),
+               index.summary.id == id, index.fileSize == size {
+                archives.append(index.summary)
+            } else {
+                // Cache only finalized or recovered rides. An index is safe to rebuild from the stream.
+                do {
+                    let result = try scan(url, id: id)
+                    cache(result, size: size)
+                    archives.append(result)
+                } catch ArchiveError.invalidArchive {
+                    continue
+                }
+            }
+        }
+        return archives.sorted {
+            let lhs = $0.endedAt ?? $0.startedAt
+            let rhs = $1.endedAt ?? $1.startedAt
+            if lhs != rhs { return lhs > rhs }
+            if $0.startedAt != $1.startedAt { return $0.startedAt > $1.startedAt }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    /// Visit each usable reading in wire order without retaining the archive in memory.
+    public func readSamples(in id: UUID, _ visit: (RideTelemetrySample) throws -> Void) throws {
+        _ = try scan(archiveURL(for: id), id: id, visit)
+    }
+
+    private func scan(
+        _ url: URL, id: UUID, _ visit: (RideTelemetrySample) throws -> Void = { _ in }
+    ) throws -> RideArchiveSummary {
+        var header: Header?
+        var count = 0
+        var lastSampleAt: Date?
+        var end: Date?
+        try Self.readRows(url) { bytes in
+            guard end == nil, let row = try? decoder.decode(Row.self, from: bytes) else { return }
+            switch row {
+            case .start(let value):
+                guard header == nil, value.id == id, value.version == Self.version,
+                      value.startedAt.timeIntervalSinceReferenceDate.isFinite else { throw ArchiveError.invalidArchive }
+                header = value
+            case .reading(let sample):
+                guard header != nil, sample.canArchive else { return }
+                count += 1
+                lastSampleAt = max(lastSampleAt ?? sample.recordedAt, sample.recordedAt)
+                try visit(sample)
+            case .stop(let date):
+                guard header != nil, date.timeIntervalSinceReferenceDate.isFinite else { return }
+                end = date
+            }
+        }
+        guard let header else { throw ArchiveError.invalidArchive }
+        return summary(header, endedAt: max(end ?? header.startedAt, lastSampleAt ?? header.startedAt, header.startedAt),
+                       sampleCount: count, interrupted: end == nil)
+    }
+
+    private static func readRows(_ url: URL, _ visit: (Data) throws -> Void) throws {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var partial = Data()
+        var skippingOversizedRow = false
+        while let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty {
+            var start = chunk.startIndex
+            while let newline = chunk[start...].firstIndex(of: 10) {
+                let part = chunk[start..<newline]
+                if !skippingOversizedRow, part.count <= maxRowSize - partial.count {
+                    partial.append(contentsOf: part)
+                    if !partial.isEmpty { try visit(partial) }
+                }
+                partial.removeAll(keepingCapacity: true)
+                skippingOversizedRow = false
+                start = chunk.index(after: newline)
+            }
+            let tail = chunk[start...]
+            if !skippingOversizedRow, tail.count <= maxRowSize - partial.count {
+                partial.append(contentsOf: tail)
+            } else {
+                skippingOversizedRow = true
+                partial.removeAll(keepingCapacity: true)
+            }
+        }
+        // A row is committed by its line break. A torn last row may be present after an interruption.
+    }
+
+    private func encoded(_ row: Row) throws -> Data {
+        var data = try encoder.encode(row)
+        guard data.count <= Self.maxRowSize else { throw ArchiveError.invalidSample }
+        data.append(10)
+        return data
+    }
+
+    private func summary(_ header: Header, endedAt: Date?, sampleCount: Int, interrupted: Bool) -> RideArchiveSummary {
+        RideArchiveSummary(id: header.id, startedAt: header.startedAt, endedAt: endedAt,
+                           sampleCount: sampleCount, isInterrupted: interrupted)
+    }
+
+    private func indexURL(for id: UUID) -> URL {
+        directory.appendingPathComponent(id.uuidString).appendingPathExtension("index.json")
+    }
+
+    private func fileSize(_ url: URL) throws -> Int? {
+        try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    }
+
+    private func cache(_ summary: RideArchiveSummary, size: Int?) {
+        guard let size, let bytes = try? encoder.encode(Index(fileSize: size, summary: summary)) else { return }
+        try? bytes.write(to: indexURL(for: summary.id), options: Self.protected([.atomic]))
+    }
+
+    private static func protected(_ options: Data.WritingOptions) -> Data.WritingOptions {
+        #if os(iOS)
+        options.union(.completeFileProtectionUntilFirstUserAuthentication)
+        #else
+        options
+        #endif
+    }
+}

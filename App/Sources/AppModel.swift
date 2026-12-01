@@ -105,6 +105,9 @@ final class AppModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var statusMessage = ""
     let liveTelemetry = LiveScooterTelemetry()
+    let rideArchive = RideArchiveController(directory: URL.applicationSupportDirectory
+        .appending(path: "Solta5", directoryHint: .isDirectory)
+        .appending(path: "Rides", directoryHint: .isDirectory))
     var performanceHistory: PerformanceHistory { liveTelemetry.performanceHistory }
     @Published private var storedProperties: [String: FormattedProperty] = [:]
     var properties: [String: FormattedProperty] {
@@ -163,6 +166,13 @@ final class AppModel: ObservableObject {
 
     private var snapshotDirty = false
     private var lastSnapshotSave = Date.distantPast
+    private var setupInProgress = false
+    private var isInBackground = false
+    private var recordingPeripheralID: UUID?
+    #if canImport(UIKit)
+    private var archiveFlushTask: UIBackgroundTaskIdentifier = .invalid
+    private var archiveFlushGeneration = 0
+    #endif
 
     private var autoConnectSuppressed = false
     private var autoConnectAttempts: [UUID: (count: Int, last: Date)] = [:]
@@ -513,7 +523,7 @@ final class AppModel: ObservableObject {
     func connect(profile: ScooterProfile) async {
         guard let device = nearbyDevice(for: profile) else {
             errorText = "\(profile.name) isn't in range — switch it on and keep it close."
-            ble.startScan()
+            resumeDiscovery()
             return
         }
         autoConnectSuppressed = false
@@ -533,10 +543,24 @@ final class AppModel: ObservableObject {
     }
 
     private func connect(profile: ScooterProfile, device: DiscoveredScooter) async {
-        guard phase != .connecting && phase != .login && phase != .ready else { return }
+        guard !setupInProgress, phase == .idle || phase == .error else { return }
+        if isInBackground, !rideArchive.sessionOpen || recordingPeripheralID != device.id { return }
         guard let ltmk = Bytes.fromHex(profile.ltmkHex), ltmk.count == 32 else {
             errorText = "Invalid key for this scooter."; return
         }
+        setupInProgress = true
+        defer {
+            setupInProgress = false
+            resumeDiscovery()
+            if phase == .idle, !autoConnectSuppressed {
+                if isInBackground {
+                    Task { [weak self] in await self?.reconnectRecordingScooter() }
+                } else {
+                    considerAutoConnect()
+                }
+            }
+        }
+        if rideArchive.sessionOpen, recordingPeripheralID != device.id { stopRideRecording() }
         var profile = profile
         profile.id = device.id.uuidString             // the peripheral id can change (new phone, reset)
         if profile.mac == nil { profile.mac = device.mac }
@@ -587,6 +611,7 @@ final class AppModel: ObservableObject {
             if pendingLtmkHex == profile.ltmkHex { pendingLtmkHex = nil; pendingDeviceName = nil; pendingMac = nil; pendingDid = nil }
             autoConnectAttempts[device.id] = nil
             setStatus(.ready, "Connected")
+            rideArchive.setLinkReady(recordingPeripheralID == device.id)
             addEvent("Connected to \(profile.name)")
             startPolling(client)
         } catch {
@@ -602,20 +627,22 @@ final class AppModel: ObservableObject {
             setStatus(.error, message)
             errorText = message
             addEvent("Connect failed: \(error)")
-            ble.startScan()
+            resumeDiscovery()
             scheduleAutoConnectRetry()
         }
     }
 
     func disconnect() {
         autoConnectSuppressed = true      // don't jump straight back in after a manual disconnect
+        stopRideRecording()
         tearDownSession()
         ble.disconnect()
         setStatus(.idle, "")
-        ble.startScan()
+        resumeDiscovery()
     }
 
     private func tearDownSession() {
+        rideArchive.setLinkReady(false)
         saveSnapshot(force: true)
         performanceHistory.finish(at: ProcessInfo.processInfo.systemUptime)
         generation += 1
@@ -637,20 +664,104 @@ final class AppModel: ObservableObject {
 
     /// The scooter dropped the link (switched off, out of range, Bluetooth off).
     private func handleLinkLost(_ id: UUID) {
-        guard phase == .ready, id.uuidString == currentProfile?.id else { return }
+        guard [.connecting, .login, .ready].contains(phase), id.uuidString == currentProfile?.id else { return }
         tearDownSession()
         setStatus(.idle, "")
         notice = "Connection to \(currentProfile?.name ?? "the scooter") lost — reconnecting when it's back in range."
         addEvent("Connection lost")
-        ble.startScan()
+        resumeDiscovery()
+        if isInBackground, rideArchive.sessionOpen {
+            Task { [weak self] in await self?.reconnectRecordingScooter() }
+        }
+    }
+
+    // MARK: - Recording and scene lifecycle
+
+    func setSceneActivity(_ scenePhase: ScenePhase) {
+        switch scenePhase {
+        case .active:
+            isInBackground = false
+            rideArchive.refresh()
+            resumeDiscovery()
+        case .background:
+            isInBackground = true
+            flushRideForBackground()
+            resumeDiscovery()
+            Task { [weak self] in await self?.reconnectRecordingScooter() }
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func flushRideForBackground() {
+        #if canImport(UIKit)
+        if archiveFlushTask == .invalid && (rideArchive.sessionOpen || rideArchive.recordingState == .saving) {
+            archiveFlushGeneration += 1
+            let generation = archiveFlushGeneration
+            archiveFlushTask = UIApplication.shared.beginBackgroundTask(withName: "Save scooter readings") { [weak self] in
+                Task { @MainActor in self?.finishArchiveFlush(generation) }
+            }
+            rideArchive.checkpoint { [weak self] in self?.finishArchiveFlush(generation) }
+            return
+        }
+        #endif
+        rideArchive.checkpoint()
+    }
+
+    #if canImport(UIKit)
+    private func finishArchiveFlush(_ generation: Int) {
+        guard generation == archiveFlushGeneration, archiveFlushTask != .invalid else { return }
+        let task = archiveFlushTask
+        archiveFlushTask = .invalid
+        UIApplication.shared.endBackgroundTask(task)
+    }
+    #endif
+
+    func startRideRecording() {
+        guard phase == .ready, !isInBackground, rideArchive.recordingState == .idle,
+              let id = currentProfile.flatMap({ UUID(uuidString: $0.id) }) else { return }
+        recordingPeripheralID = id
+        rideArchive.start()
+    }
+
+    func stopRideRecording() {
+        rideArchive.stop()
+        recordingPeripheralID = nil
+        if isInBackground { resumeDiscovery() }
+    }
+
+    private func resumeDiscovery() {
+        guard phase == .idle || phase == .error else { return }
+        if !isInBackground || (rideArchive.sessionOpen && autoConnect && !autoConnectSuppressed) {
+            ble.startScan(whileBackgrounded: isInBackground)
+        } else {
+            ble.stopScan()
+        }
+    }
+
+    /// A known peripheral can reconnect through Core Bluetooth without waiting for an advertisement.
+    private func reconnectRecordingScooter() async {
+        guard !setupInProgress, isInBackground, rideArchive.sessionOpen, autoConnect, !autoConnectSuppressed, ble.poweredOn,
+              phase == .idle || phase == .error, let id = recordingPeripheralID,
+              let profile = profiles.first(where: { $0.id == id.uuidString }) else { return }
+        let now = Date()
+        let attempts = autoConnectAttempts[id]
+        if let attempts, attempts.count >= 3 || now.timeIntervalSince(attempts.last) < 15 { return }
+        autoConnectAttempts[id] = ((attempts?.count ?? 0) + 1, now)
+        let device = DiscoveredScooter(id: id, name: profile.name, rssi: -100, mac: profile.mac, productId: nil)
+        await connect(profile: profile, device: device)
     }
 
     // MARK: - Auto-connect
 
     private func considerAutoConnect(_ list: [DiscoveredScooter]? = nil) {
-        guard autoConnect, !autoConnectSuppressed, phase == .idle || phase == .error else { return }
+        guard !setupInProgress, autoConnect, !autoConnectSuppressed, phase == .idle || phase == .error else { return }
+        if isInBackground, !rideArchive.sessionOpen { return }
         let now = Date()
         for device in list ?? ble.discovered {
+            if rideArchive.sessionOpen, device.id != recordingPeripheralID { continue }
             let attempts = autoConnectAttempts[device.id]
             if let a = attempts, a.count >= 3 || now.timeIntervalSince(a.last) < 15 { continue }
             let target: ScooterProfile?
@@ -685,8 +796,8 @@ final class AppModel: ObservableObject {
         telemetrySchedule = Self.makeTelemetrySchedule()
         performanceHistory.begin(at: ProcessInfo.processInfo.systemUptime)
         client.onPush = { [weak self, weak client] objects in
-            guard let self, let client, client === self.spec, self.livePush, self.alive(gen) else { return }
-            self.applyPush(objects)
+            guard let self, let client, client === self.spec, self.alive(gen) else { return }
+            self.handleReports(objects)
         }
         pollTask = Task { [weak self] in await self?.pollLoop(client, gen) }
         telemetryExpiryTask?.cancel()
@@ -712,8 +823,21 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    private static func makeTelemetrySchedule() -> TelemetrySchedule {
+    private static func makeTelemetrySchedule(forRecordingInBackground: Bool = false) -> TelemetrySchedule {
         typealias Target = TelemetrySchedule.Target
+        if forRecordingInBackground {
+            return TelemetrySchedule(priority: [
+                Target(siid: 2, piid: 1, interval: 0.6), Target(siid: 1, piid: 6, interval: 0.6),
+                Target(siid: 1, piid: 5, interval: 0.9), Target(siid: 1, piid: 4, interval: 1.5),
+                Target(siid: 1, piid: 2, interval: 2.5), Target(siid: 2, piid: 7, interval: 1.5),
+                Target(siid: 3, piid: 10, interval: 3),
+            ], background: [
+                Target(siid: 1, piid: 9, interval: 4), Target(siid: 2, piid: 8, interval: 4),
+                Target(siid: 2, piid: 9, interval: 6), Target(siid: 3, piid: 2, interval: 8),
+                Target(siid: 1, piid: 8, interval: 5), Target(siid: 1, piid: 7, interval: 8),
+                Target(siid: 1, piid: 1, interval: 8),
+            ])
+        }
         // Firmware copies the live cache roughly every 200 ms. These are request targets, not sensor sample rates.
         let fast = [
             Target(siid: 1, piid: 2, interval: 1.5),
@@ -738,13 +862,22 @@ final class AppModel: ObservableObject {
 
     private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
         await readOne(spec, 3, 5, timeoutMs: 800)
-        if autoCruise && alive(gen) { await applyAutoCruise(spec) }
+        if autoCruise && !isInBackground && alive(gen) { await applyAutoCruise(spec) }
+        var backgroundPlan = false
         while alive(gen) {
-            await applyPendingWork(spec)
+            if isInBackground && !rideArchive.sessionOpen {
+                await listen(spec, milliseconds: 300, generation: gen)
+                continue
+            }
+            if !isInBackground { await applyPendingWork(spec) }
             guard alive(gen) else { return }
 
             let now = ProcessInfo.processInfo.systemUptime
-            telemetrySchedule?.setRideMode(rideMode || tab == .performance, at: now)
+            if backgroundPlan != isInBackground {
+                backgroundPlan = isInBackground
+                telemetrySchedule = Self.makeTelemetrySchedule(forRecordingInBackground: backgroundPlan)
+            }
+            telemetrySchedule?.setRideMode(!backgroundPlan && (rideMode || tab == .performance || rideArchive.sessionOpen), at: now)
             if refreshAll {
                 refreshAll = false
                 telemetrySchedule?.refreshBackground(at: now)
@@ -764,10 +897,14 @@ final class AppModel: ObservableObject {
                 telemetrySchedule?.finish(read, started: now, finished: ProcessInfo.processInfo.systemUptime, outcome: outcome)
                 if result?.num != nil, statusMessage == "Connected" { statusMessage = "Live" }
             case .listen(let ms):
-                let objects = (try? await spec.receivePush(timeoutMs: ms)) ?? []
-                if alive(gen), livePush, !objects.isEmpty { applyPush(objects) }
+                await listen(spec, milliseconds: ms, generation: gen)
             }
         }
+    }
+
+    private func listen(_ spec: SpecClient, milliseconds: Int, generation: Int) async {
+        let objects = (try? await spec.receivePush(timeoutMs: milliseconds)) ?? []
+        if alive(generation), !objects.isEmpty { handleReports(objects) }
     }
 
     /// "Turn cruise control on when connected" setting.
@@ -817,7 +954,10 @@ final class AppModel: ObservableObject {
         }
         if LiveScooterTelemetry.fastKeys.contains(key) || key == "3.10" || key == Self.movingKey {
             liveTelemetry.record(fmt, unitMultiplier: unitMult)
+            recordRideProperty(obj, includeLiveEstimates: true)
             if LiveScooterTelemetry.fastKeys.contains(key) { return fmt }
+        } else {
+            recordRideProperty(obj)
         }
         // A transient error must never replace a previously verified charge reading.
         if key == "1.2", fmt.num == nil, storedProperties[key]?.num != nil { return fmt }
@@ -830,13 +970,28 @@ final class AppModel: ObservableObject {
     }
 
     /// Apply the properties carried by an unsolicited device push (change notifications).
-    private func applyPush(_ objects: [Spec.ParsedObject]) {
+    private func handleReports(_ objects: [Spec.ParsedObject]) {
         let now = ProcessInfo.processInfo.systemUptime
         for obj in objects where Catalog.names["\(obj.siid).\(obj.piid)"] != nil {
-            if store(obj).num != nil {
-                telemetrySchedule?.noteReport(siid: obj.siid, piid: obj.piid, at: now)
+            if livePush {
+                if store(obj).num != nil {
+                    telemetrySchedule?.noteReport(siid: obj.siid, piid: obj.piid, at: now)
+                }
+            } else {
+                recordRideProperty(obj)
             }
         }
+    }
+
+    private func recordRideProperty(_ property: Spec.ParsedObject, includeLiveEstimates: Bool = false) {
+        guard rideArchive.acceptsSamples else { return }
+        let reading = liveTelemetry.reading
+        let derived = includeLiveEstimates ? RideTelemetryDerived(
+            batteryWatts: reading.electricalWatts, powerDirectionKnown: reading.powerDirectionKnown,
+            averageSpeedKph: reading.speed.map { $0 / unitMult }, estimatedHeatLossWatts: reading.estimatedHeatLossWatts,
+            estimatedTemperatureRiseCelsius: reading.estimatedTemperatureRiseCelsius
+        ) : nil
+        if let sample = RideTelemetrySample(property: property, derived: derived) { rideArchive.record(sample) }
     }
 
     // MARK: - Device info (BLE chip, no login)

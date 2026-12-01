@@ -180,12 +180,12 @@ struct FaultBanner: View {
 /// The headline control: cruise control on/off.
 struct CruiseCard: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
 
     var body: some View {
         let on = model.cruiseOn
         let busy = model.busyKeys.contains(AppModel.cruiseKey)
         let active = on == true
-        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         Button {
             if let on = on { model.setCruise(!on) }
         } label: {
@@ -197,28 +197,26 @@ struct CruiseCard: View {
                     Text("Cruise control").font(.headline)
                     Text(subtitle(on: on))
                         .font(.footnote)
-                        .foregroundStyle(active ? Color.black.opacity(0.65) : Theme.dim)
+                        .foregroundStyle(Theme.dim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 if busy {
-                    ProgressView().tint(active ? .black : .white)
+                    ProgressView()
                 } else {
                     Text(on == nil ? "—" : (active ? "ON" : "OFF"))
                         .font(.system(.subheadline, design: .rounded).weight(.heavy))
                         .padding(.vertical, 7).padding(.horizontal, 12)
-                        .background(Capsule().fill(active ? Color.black : Color.white))
-                        .foregroundStyle(active ? Color.white : Color.black)
+                        .background(Capsule().fill(active ? appearance.accent.color : Theme.faint))
+                        .foregroundStyle(active ? Color.black : Theme.ink)
                 }
             }
-            .foregroundStyle(active ? Color.black : Theme.ink)
-            .padding(18)
+            .foregroundStyle(Theme.ink)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { if active { shape.fill(Color.white) } }
-            .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .appGlass(in: shape, interactive: true)
+        .glassButton()
+        .buttonBorderShape(.roundedRectangle)
         .disabled(on == nil)
         .animation(.easeInOut(duration: 0.25), value: active)
         .sensoryFeedback(.selection, trigger: active)
@@ -404,7 +402,7 @@ struct NearbySection: View {
                         .font(.footnote.weight(.semibold))
                         .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.glass)
+                .glassButton()
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(model.ble.isScanning ? "Stop searching" : "Search again")
             }

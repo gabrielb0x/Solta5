@@ -27,6 +27,7 @@ struct ScooterAccessory: View {
                 }
             }
             Spacer(minLength: 4)
+            RecordingBadge(archive: model.rideArchive)
             trailing
         }
         .padding(.horizontal, compact ? 10 : 16)
@@ -136,6 +137,24 @@ struct ScooterAccessory: View {
                 return "Not in range · \(Fmt.percent(battery)) \(Fmt.ago(snap.updated))"
             }
             return "Not in range"
+        }
+    }
+}
+
+private struct RecordingBadge: View {
+    @ObservedObject var archive: RideArchiveController
+
+    var body: some View {
+        if archive.recordingState == .recording {
+            Image(systemName: "record.circle.fill")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.bad)
+                .accessibilityLabel("Recording ride")
+        } else if archive.recordingState == .paused {
+            Image(systemName: "pause.circle")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.warn)
+                .accessibilityLabel("Ride recording paused")
         }
     }
 }

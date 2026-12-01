@@ -11,13 +11,19 @@ struct TripsView: View {
             ScrollView {
                 GlassEffectContainer(spacing: 8) {
                     VStack(spacing: 14) {
+                        RecordedRidesCard(
+                            archive: model.rideArchive,
+                            connected: model.phase == .ready,
+                            start: model.startRideRecording,
+                            stop: model.stopRideRecording
+                        )
                         if model.activeProfile == nil && model.phase != .ready {
                             ContentUnavailableView {
-                                Label("No trips yet", systemImage: "road.lanes")
+                                Label("No scooter ride log", systemImage: "road.lanes")
                             } description: {
                                 Text("Once your scooter is connected, its ride log shows up here — and stays readable when it's off.")
                             }
-                            .padding(.top, 40)
+                            .padding(.vertical, 16)
                         } else {
                             if model.phase == .ready { CurrentRideCard() }
                             TotalsCard()

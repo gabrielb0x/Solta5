@@ -52,7 +52,21 @@ private struct AppGlassSurface<Surface: Shape>: ViewModifier {
     let interactive: Bool
 
     func body(content: Content) -> some View {
-        content.glassEffect(appearance.glass.effect(accent: appearance.accent).interactive(interactive), in: shape)
+        content.glassEffect(appearance.glassEffect.interactive(interactive), in: shape)
+    }
+}
+
+private struct AppGlassButton: ViewModifier {
+    @Environment(\.appAppearance) private var appearance
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if prominent {
+            content.buttonStyle(.glassProminent)
+                .controlSize(.large)
+        } else {
+            content.buttonStyle(.glass(appearance.glassEffect.interactive()))
+        }
     }
 }
 
@@ -113,14 +127,8 @@ extension View {
         modifier(AppGlassSurface(shape: shape, interactive: interactive))
     }
 
-    @ViewBuilder
     func glassButton(prominent: Bool = false) -> some View {
-        if prominent {
-            self.buttonStyle(.glassProminent)
-                .controlSize(.large)
-        } else {
-            self.buttonStyle(.glass)
-        }
+        modifier(AppGlassButton(prominent: prominent))
     }
 
     /// Text field look used across the app.

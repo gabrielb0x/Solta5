@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.0] — 2026-12-01
+
+### Appearance
+
+- Pick any sRGB accent with the system color picker. Adjust the glass treatment and tint strength, and change the order of the native tab bar.
+- The dashboard's action buttons use native Liquid Glass and follow the selected appearance. Text and icons adjust for contrast.
+
+### Ride recording
+
+- Start and stop an on-device ride recording in **Trips**. Reopen saved rides offline to browse every captured reading and inspect interactive charts.
+- Bluetooth background mode keeps accepting readings when iOS delivers updates while the app is backgrounded or the phone is locked. Recording pauses when the scooter disconnects and can resume with the same scooter.
+- Complete readings remain available after an interrupted recording. Charts break where the selected measurement was unavailable.
+
 ## [1.8.0] — 2026-11-29
 
 ### Performance

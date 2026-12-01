@@ -57,7 +57,7 @@ struct RideModeView: View {
                     .font(.headline)
                     .frame(width: 28, height: 28)
             }
-            .buttonStyle(.glass)
+            .glassButton()
             .buttonBorderShape(.circle)
             .accessibilityLabel("Close ride mode")
             Spacer()

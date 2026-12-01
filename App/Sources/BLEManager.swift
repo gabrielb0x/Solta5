@@ -33,6 +33,7 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     private var central: CBCentralManager!
     private let bleQueue = DispatchQueue(label: "solta5.ble", qos: .userInitiated)
     private var wantScan = false
+    private var filteredScan = false
 
     private var peripheralsById: [UUID: CBPeripheral] = [:]
     private var active: CBPeripheral?
@@ -79,15 +80,13 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     // MARK: - Scan
 
     /// Scan for Xiaomi FE95 devices. If Bluetooth is still powering up, scanning starts as soon as it is on.
-    func startScan() {
+    func startScan(whileBackgrounded: Bool = false) {
         bleQueue.async {
+            if self.wantScan, self.filteredScan == whileBackgrounded, self.central.isScanning { return }
             self.wantScan = true
+            self.filteredScan = whileBackgrounded
             guard self.central.state == .poweredOn else { return }
-            self.peripheralsById = self.peripheralsById.filter { $0.value.identifier == self.active?.identifier }
-            self.publish { self.discovered = []; self.isScanning = true }
-            // No service filter: the FE95 UUID may only be in the service data, and we
-            // want that MiBeacon frame (it carries the MAC) anyway.
-            self.central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            self.scan()
         }
     }
 
@@ -97,6 +96,16 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
             self.central.stopScan()
             self.publish { self.isScanning = false }
         }
+    }
+
+    private func scan() {
+        central.stopScan()
+        peripheralsById = peripheralsById.filter { $0.key == active?.identifier }
+        publish { self.discovered = []; self.isScanning = true }
+        // iOS requires a service filter when scanning in the background. Foreground
+        // advertisements may carry FE95 only in service data, so scan unfiltered there.
+        central.scanForPeripherals(withServices: filteredScan ? [Self.fe95] : nil,
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
     }
 
     // MARK: - Connect
@@ -302,8 +311,7 @@ extension BLEManager: CBCentralManagerDelegate {
         let denied = cm.state == .unauthorized
         publish { self.poweredOn = on; self.unauthorized = denied }
         if on && wantScan {
-            publish { self.discovered = []; self.isScanning = true }
-            cm.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            scan()
         } else if !on {
             publish { self.isScanning = false }
             if active != nil {

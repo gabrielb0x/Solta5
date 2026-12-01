@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct Solta5App: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var model = AppModel()
     @StateObject private var appearance = AppearanceStore()
 
@@ -13,6 +14,9 @@ struct Solta5App: App {
                 .environment(\.appAppearance, appearance.options)
                 .tint(appearance.options.accent.color)
                 .preferredColorScheme(.dark)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    model.setSceneActivity(phase)
+                }
         }
     }
 }
@@ -25,20 +29,16 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $model.tab) {
-            Tab("Home", systemImage: "gauge.with.dots.needle.67percent", value: AppTab.home) {
-                HomeView()
-            }
-            Tab("Scooter", systemImage: "scooter", value: AppTab.scooter) {
-                ScooterView()
-            }
-            Tab("Performance", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.performance) {
-                PerformanceView()
-            }
-            Tab("Trips", systemImage: "road.lanes", value: AppTab.trips) {
-                TripsView()
-            }
-            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                SettingsView()
+            ForEach(appearance.navigationTabs) { tab in
+                Tab(tab.title, systemImage: tab.icon, value: tab.destination) {
+                    switch tab.destination {
+                    case .home: HomeView()
+                    case .scooter: ScooterView()
+                    case .performance: PerformanceView()
+                    case .trips: TripsView()
+                    case .settings: SettingsView()
+                    }
+                }
             }
         }
         .tabBarMinimizeBehavior(appearance.minimizeTabBar ? .onScrollDown : .never)
@@ -49,7 +49,6 @@ struct RootView: View {
         .sheet(item: $model.pinRequiredDevice) { device in
             SharingPinSheet(device: device).environmentObject(model)
         }
-        .onAppear { model.ble.startScan() }
     }
 }
 

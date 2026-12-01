@@ -32,15 +32,30 @@ safe controls.
   connects**; lock asks for confirmation, unlock asks for the optional PIN.
 - **Black & white** design on a true-black background, with **Liquid Glass
   switches** for every on/off setting.
-- **Appearance & Display**: choose your accent, backdrop, glass material,
-  battery gauge, speed precision, visible dashboard metrics and tab bar
-  behavior. Changes preview immediately and are saved on the phone.
+- **Appearance & Display**: choose a preset or any sRGB accent, adjust the
+  Liquid Glass tint, and reorder the native tab bar. Other options include the
+  backdrop, battery gauge, speed precision and visible dashboard metrics.
+  Changes preview immediately and are saved on the phone.
 - **Performance**: inspect live readings, session peaks and the last two minutes
   of battery power, average speed and estimated motor heating. The last session
   stays visible until the next connection while the app is open.
 - **Ride mode**: full-screen speed with priority Bluetooth reads, live battery
   power, estimated motor heating, hold-to-lock, and a screen that stays awake.
 - **Changelog**: read the bundled release history under Settings → About.
+
+### Record and revisit rides
+
+Start a local recording from **Trips** while the scooter is connected. Stop
+and save it when you finish. Saved rides can be opened offline to review charts
+and browse the timestamped, typed readings. Recordings include the telemetry
+Solta5 receives and its derived electrical and thermal estimates.
+
+While a recording is active, Solta5 uses Core Bluetooth's central background
+mode and switches to a focused set of ride measurements. Updates can continue
+while the iPhone is locked when iOS delivers Bluetooth events. iOS controls when
+the app runs and when Bluetooth data is available. If the connection drops, the
+recorder waits for the same scooter. After an interruption or app restart, the
+complete measurements are available as a recovered ride.
 
 ### Live measurements on Scooter 5 Pro
 
