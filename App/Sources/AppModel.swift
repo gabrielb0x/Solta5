@@ -131,6 +131,9 @@ final class AppModel: ObservableObject {
     @Published var developerMode: Bool { didSet { UserDefaults.standard.set(developerMode, forKey: AppModel.developerModeKey) } }
     /// Apply the scooter's own change-pushes between polls (faster live updates).
     @Published var livePush: Bool { didSet { UserDefaults.standard.set(livePush, forKey: AppModel.livePushKey) } }
+    @Published var backgroundReadings: Bool {
+        didSet { UserDefaults.standard.set(backgroundReadings, forKey: AppModel.backgroundReadingsKey) }
+    }
     /// Read-only results from the developer raw-property explorer, newest first.
     @Published private(set) var probeLog: [ProbeReading] = []
     /// BLE chip model + firmware, read from the info channel at connect.
@@ -167,7 +170,9 @@ final class AppModel: ObservableObject {
     private var snapshotDirty = false
     private var lastSnapshotSave = Date.distantPast
     private var setupInProgress = false
+    private var sceneIsActive = true
     private var isInBackground = false
+    private var lastAuthenticatedPeripheralID: UUID?
     private var recordingPeripheralID: UUID?
     #if canImport(UIKit)
     private var archiveFlushTask: UIBackgroundTaskIdentifier = .invalid
@@ -184,6 +189,7 @@ final class AppModel: ObservableObject {
     private static let autoCruiseKey = "solta5.autoCruise"
     private static let developerModeKey = "solta5.developerMode"
     private static let livePushKey = "solta5.livePush"
+    private static let backgroundReadingsKey = "solta5.backgroundReadings"
 
     /// Fields to populate first in the slower rotation.
     private static let priorityKeys: [(Int, Int)] = [
@@ -198,6 +204,7 @@ final class AppModel: ObservableObject {
         autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
         developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
         livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? true
+        backgroundReadings = defaults.object(forKey: AppModel.backgroundReadingsKey) as? Bool ?? true
         loadProfiles()
         restoreCloudSession()
         cloud.onLog = { [weak self] line in
@@ -217,6 +224,13 @@ final class AppModel: ObservableObject {
         ble.linkLost
             .receive(on: RunLoop.main)
             .sink { [weak self] id in self?.handleLinkLost(id) }
+            .store(in: &cancellables)
+        ble.$poweredOn
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] poweredOn in
+                if poweredOn { self?.requestBackgroundReconnect() }
+            }
             .store(in: &cancellables)
     }
 
@@ -492,6 +506,7 @@ final class AppModel: ObservableObject {
 
     func deleteProfile(_ profile: ScooterProfile) {
         if currentProfile?.id == profile.id, [.connecting, .login, .ready].contains(phase) { disconnect() }
+        if lastAuthenticatedPeripheralID?.uuidString == profile.id { lastAuthenticatedPeripheralID = nil }
         profiles.removeAll { $0.id == profile.id }
         saveProfiles()
         if currentProfile?.id == profile.id { currentProfile = nil }
@@ -544,7 +559,7 @@ final class AppModel: ObservableObject {
 
     private func connect(profile: ScooterProfile, device: DiscoveredScooter) async {
         guard !setupInProgress, phase == .idle || phase == .error else { return }
-        if isInBackground, !rideArchive.sessionOpen || recordingPeripheralID != device.id { return }
+        if isInBackground, backgroundReconnectID != device.id { return }
         guard let ltmk = Bytes.fromHex(profile.ltmkHex), ltmk.count == 32 else {
             errorText = "Invalid key for this scooter."; return
         }
@@ -554,7 +569,7 @@ final class AppModel: ObservableObject {
             resumeDiscovery()
             if phase == .idle, !autoConnectSuppressed {
                 if isInBackground {
-                    Task { [weak self] in await self?.reconnectRecordingScooter() }
+                    requestBackgroundReconnect()
                 } else {
                     considerAutoConnect()
                 }
@@ -609,6 +624,7 @@ final class AppModel: ObservableObject {
             currentProfile = profile
             saveProfiles()
             if pendingLtmkHex == profile.ltmkHex { pendingLtmkHex = nil; pendingDeviceName = nil; pendingMac = nil; pendingDid = nil }
+            lastAuthenticatedPeripheralID = device.id
             autoConnectAttempts[device.id] = nil
             setStatus(.ready, "Connected")
             rideArchive.setLinkReady(recordingPeripheralID == device.id)
@@ -634,6 +650,7 @@ final class AppModel: ObservableObject {
 
     func disconnect() {
         autoConnectSuppressed = true      // don't jump straight back in after a manual disconnect
+        lastAuthenticatedPeripheralID = nil
         stopRideRecording()
         tearDownSession()
         ble.disconnect()
@@ -670,9 +687,7 @@ final class AppModel: ObservableObject {
         notice = "Connection to \(currentProfile?.name ?? "the scooter") lost — reconnecting when it's back in range."
         addEvent("Connection lost")
         resumeDiscovery()
-        if isInBackground, rideArchive.sessionOpen {
-            Task { [weak self] in await self?.reconnectRecordingScooter() }
-        }
+        requestBackgroundReconnect()
     }
 
     // MARK: - Recording and scene lifecycle
@@ -680,16 +695,18 @@ final class AppModel: ObservableObject {
     func setSceneActivity(_ scenePhase: ScenePhase) {
         switch scenePhase {
         case .active:
+            sceneIsActive = true
             isInBackground = false
             rideArchive.refresh()
             resumeDiscovery()
         case .background:
+            sceneIsActive = false
             isInBackground = true
             flushRideForBackground()
             resumeDiscovery()
-            Task { [weak self] in await self?.reconnectRecordingScooter() }
+            requestBackgroundReconnect()
         case .inactive:
-            break
+            sceneIsActive = false
         @unknown default:
             break
         }
@@ -734,17 +751,29 @@ final class AppModel: ObservableObject {
 
     private func resumeDiscovery() {
         guard phase == .idle || phase == .error else { return }
-        if !isInBackground || (rideArchive.sessionOpen && autoConnect && !autoConnectSuppressed) {
+        if !isInBackground || backgroundReconnectID != nil {
             ble.startScan(whileBackgrounded: isInBackground)
         } else {
             ble.stopScan()
         }
     }
 
-    /// A known peripheral can reconnect through Core Bluetooth without waiting for an advertisement.
-    private func reconnectRecordingScooter() async {
-        guard !setupInProgress, isInBackground, rideArchive.sessionOpen, autoConnect, !autoConnectSuppressed, ble.poweredOn,
-              phase == .idle || phase == .error, let id = recordingPeripheralID,
+    /// Only resume a ride or a link this app process has already authenticated.
+    private var backgroundReconnectID: UUID? {
+        guard autoConnect, !autoConnectSuppressed else { return nil }
+        if rideArchive.sessionOpen { return recordingPeripheralID }
+        return backgroundReadings ? lastAuthenticatedPeripheralID : nil
+    }
+
+    private func requestBackgroundReconnect() {
+        guard isInBackground, backgroundReconnectID != nil else { return }
+        Task { [weak self] in await self?.reconnectBackgroundScooter() }
+    }
+
+    /// Core Bluetooth can reconnect to a known peripheral before a scan reports its advertisement.
+    private func reconnectBackgroundScooter() async {
+        guard !setupInProgress, isInBackground, ble.poweredOn,
+              phase == .idle || phase == .error, let id = backgroundReconnectID,
               let profile = profiles.first(where: { $0.id == id.uuidString }) else { return }
         let now = Date()
         let attempts = autoConnectAttempts[id]
@@ -758,10 +787,11 @@ final class AppModel: ObservableObject {
 
     private func considerAutoConnect(_ list: [DiscoveredScooter]? = nil) {
         guard !setupInProgress, autoConnect, !autoConnectSuppressed, phase == .idle || phase == .error else { return }
-        if isInBackground, !rideArchive.sessionOpen { return }
+        let restrictedID = isInBackground ? backgroundReconnectID : recordingPeripheralID
+        let restrictConnection = isInBackground || rideArchive.sessionOpen
         let now = Date()
         for device in list ?? ble.discovered {
-            if rideArchive.sessionOpen, device.id != recordingPeripheralID { continue }
+            if restrictConnection, device.id != restrictedID { continue }
             let attempts = autoConnectAttempts[device.id]
             if let a = attempts, a.count >= 3 || now.timeIntervalSince(a.last) < 15 { continue }
             let target: ScooterProfile?
@@ -782,8 +812,13 @@ final class AppModel: ObservableObject {
 
     private func scheduleAutoConnectRetry() {
         Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 16_000_000_000)
-            self?.considerAutoConnect()
+            do { try await Task.sleep(nanoseconds: 16_000_000_000) } catch { return }
+            guard let self else { return }
+            if self.isInBackground {
+                await self.reconnectBackgroundScooter()
+            } else {
+                self.considerAutoConnect()
+            }
         }
     }
 
@@ -793,7 +828,7 @@ final class AppModel: ObservableObject {
         pollTask?.cancel()
         generation += 1
         let gen = generation
-        telemetrySchedule = Self.makeTelemetrySchedule()
+        telemetrySchedule = nil
         performanceHistory.begin(at: ProcessInfo.processInfo.systemUptime)
         client.onPush = { [weak self, weak client] objects in
             guard let self, let client, client === self.spec, self.alive(gen) else { return }
@@ -803,7 +838,8 @@ final class AppModel: ObservableObject {
         telemetryExpiryTask?.cancel()
         telemetryExpiryTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                let delay: UInt64 = self?.isInBackground == true ? 1_000_000_000 : 250_000_000
+                try? await Task.sleep(nanoseconds: delay)
                 guard let self, self.alive(gen) else { return }
                 self.liveTelemetry.expire(unitMultiplier: self.unitMult)
             }
@@ -823,9 +859,26 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    private static func makeTelemetrySchedule(forRecordingInBackground: Bool = false) -> TelemetrySchedule {
+    private enum PollPlan: Equatable { case foreground, backgroundReadings, backgroundRecording }
+
+    private var currentPollPlan: PollPlan? {
+        guard isInBackground else { return .foreground }
+        if rideArchive.sessionOpen { return .backgroundRecording }
+        return backgroundReadings ? .backgroundReadings : nil
+    }
+
+    private static func makeTelemetrySchedule(for plan: PollPlan) -> TelemetrySchedule {
         typealias Target = TelemetrySchedule.Target
-        if forRecordingInBackground {
+        if plan == .backgroundReadings {
+            // Keep the dashboard fresh when iOS wakes this connection, with fewer reads than an active ride.
+            return TelemetrySchedule(priority: [
+                Target(siid: 2, piid: 1, interval: 1.5), Target(siid: 1, piid: 6, interval: 1.5),
+                Target(siid: 1, piid: 5, interval: 2), Target(siid: 1, piid: 4, interval: 2.5),
+                Target(siid: 1, piid: 2, interval: 6), Target(siid: 2, piid: 7, interval: 3),
+                Target(siid: 3, piid: 10, interval: 6),
+            ], background: [])
+        }
+        if plan == .backgroundRecording {
             return TelemetrySchedule(priority: [
                 Target(siid: 2, piid: 1, interval: 0.6), Target(siid: 1, piid: 6, interval: 0.6),
                 Target(siid: 1, piid: 5, interval: 0.9), Target(siid: 1, piid: 4, interval: 1.5),
@@ -861,28 +914,37 @@ final class AppModel: ObservableObject {
     }
 
     private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
-        await readOne(spec, 3, 5, timeoutMs: 800)
-        if autoCruise && !isInBackground && alive(gen) { await applyAutoCruise(spec) }
-        var backgroundPlan = false
+        let autoCruiseOnSetup = autoCruise && sceneIsActive
+        var unitsPending = true
+        var activePlan: PollPlan?
         while alive(gen) {
-            if isInBackground && !rideArchive.sessionOpen {
+            let plan = currentPollPlan
+            if activePlan != plan {
+                activePlan = plan
+                telemetrySchedule = plan.map { Self.makeTelemetrySchedule(for: $0) }
+            }
+            guard let plan else {
                 await listen(spec, milliseconds: 300, generation: gen)
                 continue
             }
-            if !isInBackground { await applyPendingWork(spec) }
+            if unitsPending {
+                unitsPending = false
+                await readOne(spec, 3, 5, timeoutMs: 800)
+                if autoCruiseOnSetup, plan == .foreground, sceneIsActive, alive(gen) { await applyAutoCruise(spec) }
+                continue
+            }
+            if plan == .foreground, sceneIsActive { await applyPendingWork(spec) }
             guard alive(gen) else { return }
+            guard plan == currentPollPlan else { continue }
 
             let now = ProcessInfo.processInfo.systemUptime
-            if backgroundPlan != isInBackground {
-                backgroundPlan = isInBackground
-                telemetrySchedule = Self.makeTelemetrySchedule(forRecordingInBackground: backgroundPlan)
-            }
-            telemetrySchedule?.setRideMode(!backgroundPlan && (rideMode || tab == .performance || rideArchive.sessionOpen), at: now)
-            if refreshAll {
+            telemetrySchedule?.setRideMode(plan == .foreground && (rideMode || tab == .performance || rideArchive.sessionOpen), at: now)
+            if refreshAll, plan == .foreground {
                 refreshAll = false
                 telemetrySchedule?.refreshBackground(at: now)
             }
-            guard let next = telemetrySchedule?.next(at: now) else { return }
+            let idleListenLimit = plan == .foreground ? 40 : 200
+            guard let next = telemetrySchedule?.next(at: now, maximumListenMilliseconds: idleListenLimit) else { return }
             switch next {
             case .request(let read):
                 let target = read.target
@@ -909,7 +971,9 @@ final class AppModel: ObservableObject {
 
     /// "Turn cruise control on when connected" setting.
     private func applyAutoCruise(_ spec: SpecClient) async {
-        guard let cur = await readOne(spec, 2, 3), let n = cur.num else {
+        let cur = await readOne(spec, 2, 3)
+        guard sceneIsActive, spec === self.spec, !Task.isCancelled else { return }
+        guard let n = cur?.num else {
             addEvent("Auto cruise: could not read the cruise state")
             return
         }
@@ -971,6 +1035,7 @@ final class AppModel: ObservableObject {
 
     /// Apply the properties carried by an unsolicited device push (change notifications).
     private func handleReports(_ objects: [Spec.ParsedObject]) {
+        guard currentPollPlan != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
         for obj in objects where Catalog.names["\(obj.siid).\(obj.piid)"] != nil {
             if livePush {
@@ -1074,7 +1139,7 @@ final class AppModel: ObservableObject {
 
     /// Leave a turn for the data scheduler between queued requests.
     private func applyPendingWork(_ spec: SpecClient) async {
-        guard spec === self.spec else { return }
+        guard sceneIsActive, spec === self.spec else { return }
         if !pendingSets.isEmpty {
             let item = pendingSets.removeFirst()
             await performSet(spec, key: item.key, typeCode: item.typeCode, value: item.value)

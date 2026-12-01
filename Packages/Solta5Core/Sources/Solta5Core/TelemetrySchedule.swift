@@ -70,7 +70,7 @@ public struct TelemetrySchedule {
         priority[i].due = now + reportLease(for: priority[i].target)
     }
 
-    public func next(at now: TimeInterval) -> Next {
+    public func next(at now: TimeInterval, maximumListenMilliseconds: Int = 40) -> Next {
         let urgent = Self.earliest(in: priority)
         let deferred = Self.earliest(in: background)
         let urgentDue = urgent.map { priority[$0].due } ?? .infinity
@@ -86,7 +86,8 @@ public struct TelemetrySchedule {
         if let i = urgent, urgentDue <= now { return .request(makeRead(index: i, priority: true)) }
 
         let next = deferredDue > now ? min(urgentDue, deferredDue) : urgentDue
-        let wait = min(0.04, max(0.001, next - now))
+        let listenLimit = max(1, maximumListenMilliseconds)
+        let wait = min(TimeInterval(listenLimit) / 1000, max(0.001, next - now))
         return .listen(milliseconds: Int((wait * 1000).rounded(.up)))
     }
 

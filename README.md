@@ -46,16 +46,22 @@ safe controls.
 ### Record and revisit rides
 
 Start a local recording from **Trips** while the scooter is connected. Stop
-and save it when you finish. Saved rides can be opened offline to review charts
-and browse the timestamped, typed readings. Recordings include the telemetry
-Solta5 receives and its derived electrical and thermal estimates.
+and save it when you finish. Open a saved ride offline to review its summary,
+compare up to three metrics on one timeline and browse the timestamped, typed
+readings. The comparison scales each curve independently and shows the measured
+units under the shared cursor. Use the ride's action menu to export a ZIP with
+CSV, JSON Lines, a manifest and a data guide, or to delete the ride after
+confirming.
 
-While a recording is active, Solta5 uses Core Bluetooth's central background
-mode and switches to a focused set of ride measurements. Updates can continue
-while the iPhone is locked when iOS delivers Bluetooth events. iOS controls when
-the app runs and when Bluetooth data is available. If the connection drops, the
-recorder waits for the same scooter. After an interruption or app restart, the
-complete measurements are available as a recovered ride.
+Background readings are enabled by default for a connected scooter, even
+without a recording. Solta5 uses Core Bluetooth's central background mode and
+switches to a focused set of live measurements. Updates can continue while the
+iPhone is locked when iOS delivers Bluetooth events. iOS controls when the app
+runs and when Bluetooth data is available. Change this preference in
+**Settings → Connection → Background readings**. If the connection drops
+during a recording, the recorder waits for the same scooter. After an
+interruption or app restart, the complete measurements are available as a
+recovered ride.
 
 ### Live measurements on Scooter 5 Pro
 

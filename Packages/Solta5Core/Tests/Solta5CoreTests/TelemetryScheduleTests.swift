@@ -24,6 +24,18 @@ final class TelemetryScheduleTests: XCTestCase {
         XCTAssertEqual(try request(schedule, at: 100.251).target, speed)
     }
 
+    func testBackgroundListenWindowStillStopsAtTheNextDueRead() throws {
+        var schedule = TelemetrySchedule(priority: [speed], background: [])
+        schedule.noteReport(siid: speed.siid, piid: speed.piid, at: 100)
+
+        XCTAssertEqual(schedule.next(at: 100.10), .listen(milliseconds: 40))
+        XCTAssertEqual(schedule.next(at: 100.10, maximumListenMilliseconds: 200), .listen(milliseconds: 200))
+        let next = schedule.next(at: 100.80, maximumListenMilliseconds: 200)
+        guard case .listen(let milliseconds) = next else { return XCTFail("Expected to wait for the backup read") }
+        XCTAssertTrue((49...51).contains(milliseconds))
+        XCTAssertEqual(try request(schedule, at: 100.851).target, speed)
+    }
+
     func testReportDuringAReadPostponesOnlyTheMatchingWatchdog() throws {
         var schedule = TelemetrySchedule(priority: [speed, power], background: [])
         schedule.setRideMode(true, at: 100)

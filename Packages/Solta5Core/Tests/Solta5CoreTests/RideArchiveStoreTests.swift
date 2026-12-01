@@ -133,6 +133,31 @@ final class RideArchiveStoreTests: XCTestCase {
         XCTAssertEqual(observed, 900)
     }
 
+    func testDeletesOnlyTheRequestedClosedRideAndItsIndex() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let date = Date(timeIntervalSince1970: 5_000)
+        let store = RideArchiveStore(directory: directory)
+        let saved = try store.begin(at: date)
+        try store.append(batterySample(at: date))
+        try store.finish(at: date)
+        let current = try store.begin(at: date)
+        let indexURL = directory.appendingPathComponent(saved.id.uuidString + ".index.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: indexURL.path))
+
+        XCTAssertThrowsError(try store.deleteRide(id: current.id)) { error in
+            XCTAssertEqual(error as? RideArchiveStore.ArchiveError, .cannotDeleteActiveRide)
+        }
+        try store.deleteRide(id: saved.id)
+        try store.deleteRide(id: saved.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: indexURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.archiveURL(for: saved.id).path))
+        XCTAssertEqual(store.activeSummary?.id, current.id)
+        try store.append(batterySample(at: date))
+        try store.finish(at: date)
+        XCTAssertEqual(try RideArchiveStore(directory: directory).summaries().map(\.id), [current.id])
+    }
+
     private func property(_ siid: Int, _ piid: Int, code: Int, bytes: [UInt8], status: Int = 0) -> Spec.ParsedObject {
         Spec.ParsedObject(siid: siid, piid: piid, status: status, tcode: code, value: bytes)
     }

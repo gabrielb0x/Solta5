@@ -20,14 +20,16 @@ final class RideArchiveController: ObservableObject {
 
     private enum Work: Sendable {
         case index, start(Date), append(RideTelemetrySample), checkpoint(Int?), stop(Date)
+        case delete(UUID, CheckedContinuation<Void, Error>)
     }
 
     private enum ArchiveError: LocalizedError {
-        case missingRide, storageBusy
+        case missingRide, deletingRide, storageBusy
 
         var errorDescription: String? {
             switch self {
             case .missingRide: "This saved ride could not be found."
+            case .deletingRide: "This ride is being deleted."
             case .storageBusy: "Recording stopped because the phone could not save readings fast enough."
             }
         }
@@ -39,6 +41,7 @@ final class RideArchiveController: ObservableObject {
     private var linkReady = false
     private var queuedSamples = 0
     private var indexPending = false
+    private var pendingDeletion: Set<UUID> = []
     private var checkpointSequence = 0
     private var checkpointCallbacks: [Int: () -> Void] = [:]
 
@@ -70,11 +73,17 @@ final class RideArchiveController: ObservableObject {
                         _ = try store.finish(at: date)
                         let rides = try store.summaries()
                         await self?.didStop(rides)
+                    case .delete(let id, let completion):
+                        try store.deleteRide(id: id)
+                        await self?.didDelete(id)
+                        completion.resume()
                     }
                 } catch {
                     switch request {
                     case .index:
                         await self?.indexFailed(error)
+                    case .delete(_, let completion):
+                        completion.resume(throwing: error)
                     case .stop:
                         // Recover the durable portion if the footer or index could not be written.
                         store = RideArchiveStore(directory: location)
@@ -160,7 +169,7 @@ final class RideArchiveController: ObservableObject {
     }
 
     func loadRide(id: UUID) async throws -> RideRecording {
-        guard let summary = recordings.first(where: { $0.id == id }) else { throw ArchiveError.missingRide }
+        let summary = try savedRide(id: id)
         let location = directory
         let loader = Task.detached(priority: .utility) {
             let store = RideArchiveStore(directory: location)
@@ -171,11 +180,93 @@ final class RideArchiveController: ObservableObject {
             }
             return RideRecording(summary: summary, samples: samples)
         }
-        return try await withTaskCancellationHandler {
+        let recording = try await withTaskCancellationHandler {
             try await loader.value
         } onCancel: {
             loader.cancel()
         }
+        _ = try savedRide(id: id)
+        return recording
+    }
+
+    func deleteRide(id: UUID) async throws {
+        _ = try savedRide(id: id)
+        pendingDeletion.insert(id)
+        defer { pendingDeletion.remove(id) }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+            if case .terminated = queue.yield(.delete(id, completion)) {
+                completion.resume(throwing: ArchiveError.missingRide)
+            }
+        }
+    }
+
+    func exportRide(id: UUID) async throws -> URL {
+        let summary = try savedRide(id: id)
+        let location = directory
+        let exporter = Task.detached(priority: .utility) {
+            let fileManager = FileManager.default
+            let exportDirectory = fileManager.temporaryDirectory
+                .appendingPathComponent("Solta5 Ride Exports", isDirectory: true)
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withFullDate]
+            let date = formatter.string(from: summary.startedAt)
+            let suffix = summary.id.uuidString.prefix(8).lowercased()
+            let destination = exportDirectory.appendingPathComponent("Solta5-\(date)-\(suffix).zip")
+            do {
+                try Task.checkCancellation()
+                try fileManager.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
+                #if os(iOS)
+                let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+                try fileManager.setAttributes(protection, ofItemAtPath: exportDirectory.path)
+                #endif
+                let store = RideArchiveStore(directory: location)
+                try RideArchiveExport.write(summary: summary, to: destination) { visit in
+                    try store.readSamples(in: id) { sample in
+                        try Task.checkCancellation()
+                        try visit(sample)
+                    }
+                }
+                #if os(iOS)
+                try fileManager.setAttributes(protection, ofItemAtPath: destination.path)
+                #endif
+                try Task.checkCancellation()
+                return destination
+            } catch {
+                Self.removeExport(destination)
+                throw error
+            }
+        }
+        let destination = try await withTaskCancellationHandler {
+            try await exporter.value
+        } onCancel: {
+            exporter.cancel()
+        }
+        do {
+            try Task.checkCancellation()
+            _ = try savedRide(id: id)
+            return destination
+        } catch {
+            Self.removeExport(destination)
+            throw error
+        }
+    }
+
+    nonisolated static func removeExport(_ url: URL) {
+        let folder = url.deletingLastPathComponent()
+        guard UUID(uuidString: folder.lastPathComponent) != nil,
+              folder.deletingLastPathComponent().lastPathComponent == "Solta5 Ride Exports" else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func savedRide(id: UUID) throws -> RideArchiveSummary {
+        guard !pendingDeletion.contains(id) else { throw ArchiveError.deletingRide }
+        guard let summary = recordings.first(where: { $0.id == id }) else { throw ArchiveError.missingRide }
+        return summary
+    }
+
+    private func didDelete(_ id: UUID) {
+        recordings.removeAll { $0.id == id }
     }
 
     private func updateIndex(_ rides: [RideArchiveSummary]) {

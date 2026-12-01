@@ -1,6 +1,7 @@
 import Charts
 import Solta5Core
 import SwiftUI
+import UIKit
 
 struct RecordedRidesCard: View {
     @ObservedObject var archive: RideArchiveController
@@ -95,6 +96,9 @@ struct RecordedRidesCard: View {
 
 private struct RecordedRideArchiveView: View {
     @ObservedObject var archive: RideArchiveController
+    @State private var deletionCandidate: RideArchiveSummary?
+    @State private var pendingDeletion: UUID?
+    @State private var deletionError: String?
 
     var body: some View {
         ScrollView {
@@ -107,6 +111,12 @@ private struct RecordedRideArchiveView: View {
                             .card(14)
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Delete recording", systemImage: "trash", role: .destructive) {
+                            deletionCandidate = summary
+                        }
+                        .disabled(pendingDeletion != nil)
+                    }
                 }
                 if archive.recordings.isEmpty {
                     ContentUnavailableView("No recordings", systemImage: "list.bullet.rectangle")
@@ -118,6 +128,31 @@ private struct RecordedRideArchiveView: View {
         }
         .navigationTitle("Ride recordings")
         .background(Theme.background)
+        .confirmationDialog("Delete recorded ride?", isPresented: Binding(
+            get: { deletionCandidate != nil },
+            set: { if !$0 { deletionCandidate = nil } }
+        ), titleVisibility: .visible, presenting: deletionCandidate) { summary in
+            Button("Delete recording", role: .destructive) { pendingDeletion = summary.id }
+            Button("Cancel", role: .cancel) { }
+        } message: { _ in
+            Text("The saved readings for this ride will be removed from this iPhone.")
+        }
+        .alert("Couldn’t delete recording", isPresented: Binding(
+            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(deletionError ?? "")
+        }
+        .task(id: pendingDeletion) {
+            guard let id = pendingDeletion else { return }
+            do {
+                try await archive.deleteRide(id: id)
+            } catch {
+                if !Task.isCancelled { deletionError = error.localizedDescription }
+            }
+            pendingDeletion = nil
+        }
     }
 }
 
@@ -154,14 +189,32 @@ private struct RecordedRideRow: View {
 private struct RecordedRideDetailView: View {
     private enum Content {
         case loading
-        case loaded(RideRecording, [RecordedRideMetric])
+        case loaded(RideRecording, RecordedRideOverview)
         case failed
     }
 
+    private enum Action: Equatable {
+        case export
+        case delete
+
+        var progressText: String {
+            switch self {
+            case .export: return "Preparing export…"
+            case .delete: return "Deleting recording…"
+            }
+        }
+    }
+
+    @Environment(\.dismiss) private var dismiss
     let archive: RideArchiveController
     let summary: RideArchiveSummary
     @State private var content: Content = .loading
     @State private var loadAttempt = 0
+    @State private var action: Action?
+    @State private var actionError: String?
+    @State private var confirmDeletion = false
+    @State private var shareItem: RecordedRideShareItem?
+    @State private var pendingExportCleanup: URL?
 
     var body: some View {
         Group {
@@ -169,8 +222,8 @@ private struct RecordedRideDetailView: View {
             case .loading:
                 ProgressView("Opening recording…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .loaded(let ride, let metrics):
-                rideDetails(ride, metrics: metrics)
+            case .loaded(let ride, let overview):
+                rideDetails(ride, overview: overview)
             case .failed:
                 ContentUnavailableView {
                     Label("Recording unavailable", systemImage: "exclamationmark.triangle")
@@ -185,10 +238,47 @@ private struct RecordedRideDetailView: View {
         .navigationTitle("Recorded ride")
         .navigationBarTitleDisplayMode(.inline)
         .background(Theme.background)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Export ride", systemImage: "square.and.arrow.up") { action = .export }
+                    Button("Delete recording", systemImage: "trash", role: .destructive) { confirmDeletion = true }
+                } label: {
+                    Label("Ride actions", systemImage: "ellipsis.circle")
+                }
+                .disabled(action != nil)
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            if let action {
+                ProgressView(action.progressText)
+                    .card(12)
+                    .padding(.horizontal, 16)
+            }
+        }
+        .confirmationDialog("Delete recorded ride?", isPresented: $confirmDeletion, titleVisibility: .visible) {
+            Button("Delete recording", role: .destructive) { action = .delete }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("The saved readings for this ride will be removed from this iPhone.")
+        }
+        .alert("Ride action failed", isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(actionError ?? "")
+        }
+        .sheet(item: $shareItem, onDismiss: clearExport) { item in
+            RecordedRideShareSheet(url: item.url) { shareItem = nil }
+        }
         .task(id: loadAttempt) { await load() }
+        .task(id: action) {
+            if let action { await perform(action) }
+        }
     }
 
-    private func rideDetails(_ ride: RideRecording, metrics: [RecordedRideMetric]) -> some View {
+    private func rideDetails(_ ride: RideRecording, overview: RecordedRideOverview) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -209,8 +299,9 @@ private struct RecordedRideDetailView: View {
                 if ride.samples.isEmpty {
                     ContentUnavailableView("No readings saved", systemImage: "waveform.path")
                 } else {
-                    if !metrics.isEmpty {
-                        RecordedRideTrendView(ride: ride, metrics: metrics)
+                    RecordedRideSummaryCard(overview: overview)
+                    if !overview.metrics.isEmpty {
+                        RecordedRideTrendView(ride: ride, metrics: overview.metrics)
                     }
                     NavigationLink {
                         RecordedRideSamplesView(ride: ride)
@@ -233,19 +324,263 @@ private struct RecordedRideDetailView: View {
         do {
             let ride = try await archive.loadRide(id: summary.id)
             let samples = ride.samples
+            let summary = ride.summary
             let job = Task.detached(priority: .userInitiated) {
-                RecordedRideMetric.available(in: samples)
+                RecordedRideOverview.make(summary: summary, samples: samples)
             }
-            let metrics = await withTaskCancellationHandler {
+            let overview = await withTaskCancellationHandler {
                 await job.value
             } onCancel: {
                 job.cancel()
             }
             guard !Task.isCancelled else { return }
-            content = .loaded(ride, metrics)
+            content = .loaded(ride, overview)
         } catch {
             if !Task.isCancelled { content = .failed }
         }
+    }
+
+    @MainActor
+    private func perform(_ action: Action) async {
+        defer { self.action = nil }
+        do {
+            switch action {
+            case .export:
+                let url = try await archive.exportRide(id: summary.id)
+                guard !Task.isCancelled else {
+                    RideArchiveController.removeExport(url)
+                    return
+                }
+                pendingExportCleanup = url
+                shareItem = RecordedRideShareItem(url: url)
+            case .delete:
+                try await archive.deleteRide(id: summary.id)
+                if !Task.isCancelled { dismiss() }
+            }
+        } catch {
+            if !Task.isCancelled { actionError = error.localizedDescription }
+        }
+    }
+
+    private func clearExport() {
+        if let url = pendingExportCleanup { RideArchiveController.removeExport(url) }
+        pendingExportCleanup = nil
+    }
+}
+
+private struct RecordedRideShareItem: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+private struct RecordedRideShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let onComplete: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in
+            Task { @MainActor in onComplete() }
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) { }
+}
+
+private struct RecordedRideOverview: Sendable {
+    let metrics: [RecordedRideMetric]
+    let duration: TimeInterval
+    let telemetrySeconds: TimeInterval
+    let peakSpeed: Double?
+    let meanSpeed: Double?
+    let odometerDistance: Double?
+    let initialCharge: Double?
+    let finalCharge: Double?
+    let peakBatteryTemperature: Double?
+    let peakMotorRise: Double?
+    let signedEnergy: Energy
+    let magnitudeEnergy: Energy
+
+    private static let maximumGap: TimeInterval = 3
+
+    struct Energy: Sendable {
+        private var previous: (seconds: TimeInterval, watts: Double)?
+        private(set) var suppliedWattSeconds: Double = 0
+        private(set) var returnedWattSeconds: Double = 0
+        private(set) var coveredSeconds: TimeInterval = 0
+
+        var suppliedWh: Double { suppliedWattSeconds / 3_600 }
+        var returnedWh: Double { returnedWattSeconds / 3_600 }
+
+        mutating func record(watts: Double?, at seconds: TimeInterval) {
+            guard let watts, watts.isFinite else { previous = nil; return }
+            defer { previous = (seconds, watts) }
+            guard let previous else { return }
+            let span = seconds - previous.seconds
+            guard span > 0, span <= RecordedRideOverview.maximumGap else { return }
+            coveredSeconds += span
+            if (previous.watts < 0 && watts > 0) || (previous.watts > 0 && watts < 0) {
+                // Split the trapezoid at the zero crossing so returning and supplying stay distinct.
+                let firstSpan = span * abs(previous.watts) / (abs(previous.watts) + abs(watts))
+                add(wattSeconds: previous.watts * firstSpan / 2)
+                add(wattSeconds: watts * (span - firstSpan) / 2)
+            } else {
+                add(wattSeconds: (previous.watts + watts) * span / 2)
+            }
+        }
+
+        private mutating func add(wattSeconds: Double) {
+            if wattSeconds >= 0 { suppliedWattSeconds += wattSeconds }
+            else { returnedWattSeconds -= wattSeconds }
+        }
+    }
+
+    static func make(summary: RideArchiveSummary, samples: [RideTelemetrySample]) -> Self {
+        var lastSampleTime: TimeInterval?
+        var lastSpeed: (seconds: TimeInterval, value: Double)?
+        var speedIntegral = 0.0
+        var speedSeconds = 0.0
+        var telemetrySeconds = 0.0
+        var peakSpeed: Double?
+        var initialCharge: Double?
+        var finalCharge: Double?
+        var firstOdometer: Double?
+        var lastOdometer: Double?
+        var odometerReset = false
+        var peakBatteryTemperature: Double?
+        var peakMotorRise: Double?
+        var signedEnergy = Energy()
+        var magnitudeEnergy = Energy()
+
+        for (index, sample) in samples.enumerated() {
+            if index.isMultiple(of: 1_024), Task.isCancelled { break }
+            let seconds = sample.recordedAt.timeIntervalSince(summary.startedAt)
+            guard seconds.isFinite, seconds >= 0 else { continue }
+            if let lastSampleTime {
+                let span = seconds - lastSampleTime
+                if span > 0, span <= maximumGap { telemetrySeconds += span }
+            }
+            lastSampleTime = seconds
+
+            let property = sample.propertyKey
+            let value = sample.normalizedNumber
+            let derived = sample.derived
+            let speedReading = derived?.averageSpeedKph ?? (property == "2.1" ? value : nil)
+            if let speed = speedReading, speed.isFinite, speed >= 0 {
+                peakSpeed = max(peakSpeed ?? speed, speed)
+                if let lastSpeed {
+                    let span = seconds - lastSpeed.seconds
+                    if span > 0, span <= maximumGap {
+                        speedIntegral += (lastSpeed.value + speed) * span / 2
+                        speedSeconds += span
+                    }
+                }
+                lastSpeed = (seconds, speed)
+            } else if derived != nil {
+                lastSpeed = nil
+            }
+
+            if property == "1.2", let value, (0...100).contains(value) {
+                initialCharge = initialCharge ?? value
+                finalCharge = value
+            }
+            if property == "2.6", sample.unit == "km", let value, value.isFinite, value >= 0 {
+                if let previous = lastOdometer ?? firstOdometer {
+                    if value < previous { odometerReset = true }
+                    lastOdometer = value
+                } else {
+                    firstOdometer = value
+                }
+            }
+            if property == "3.2", let value, value.isFinite {
+                peakBatteryTemperature = max(peakBatteryTemperature ?? value, value)
+            }
+            if let rise = derived?.estimatedTemperatureRiseCelsius, rise.isFinite {
+                peakMotorRise = max(peakMotorRise ?? rise, rise)
+            }
+
+            if let derived {
+                signedEnergy.record(watts: derived.powerDirectionKnown == true ? derived.batteryWatts : nil, at: seconds)
+                let magnitude = derived.batteryWatts?.magnitude ?? (property == "1.6" ? value : nil)
+                magnitudeEnergy.record(watts: magnitude, at: seconds)
+            } else if property == "1.6" {
+                signedEnergy.record(watts: nil, at: seconds)
+                magnitudeEnergy.record(watts: value?.magnitude, at: seconds)
+            }
+        }
+
+        let duration = summary.endedAt?.timeIntervalSince(summary.startedAt) ?? lastSampleTime ?? 0
+        let distance: Double?
+        if !odometerReset, let firstOdometer, let lastOdometer {
+            distance = lastOdometer - firstOdometer
+        } else {
+            distance = nil
+        }
+        return Self(metrics: RecordedRideMetric.available(in: samples), duration: duration,
+                    telemetrySeconds: telemetrySeconds, peakSpeed: peakSpeed,
+                    meanSpeed: speedSeconds > 0 ? speedIntegral / speedSeconds : nil,
+                    odometerDistance: distance,
+                    initialCharge: initialCharge, finalCharge: finalCharge,
+                    peakBatteryTemperature: peakBatteryTemperature, peakMotorRise: peakMotorRise,
+                    signedEnergy: signedEnergy, magnitudeEnergy: magnitudeEnergy)
+    }
+
+    func coverage(of seconds: TimeInterval) -> String? {
+        guard duration.isFinite, duration > 0, seconds > 0 else { return nil }
+        return min(1, seconds / duration).formatted(.percent.precision(.fractionLength(0)))
+    }
+}
+
+private struct RecordedRideSummaryCard: View {
+    let overview: RecordedRideOverview
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Ride summary")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], alignment: .leading, spacing: 12) {
+                if let mean = overview.meanSpeed { tile("Mean speed readings", mean, unit: "km/h") }
+                if let peak = overview.peakSpeed { tile("Peak speed reading", peak, unit: "km/h") }
+                if let distance = overview.odometerDistance { tile("Observed distance", distance, unit: "km") }
+                if let start = overview.initialCharge, let end = overview.finalCharge {
+                    MetricTile(title: "Battery first → last", value: "\(Fmt.percent(start)) → \(Fmt.percent(end))")
+                }
+                if let temperature = overview.peakBatteryTemperature { tile("Peak battery temp.", temperature, unit: "°C") }
+                if let rise = overview.peakMotorRise { tile("Peak estimated temp. rise", rise, unit: "°C") }
+                if overview.signedEnergy.coveredSeconds > 0 {
+                    tile("Energy supplied", overview.signedEnergy.suppliedWh, unit: "Wh")
+                    tile("Energy returned", overview.signedEnergy.returnedWh, unit: "Wh")
+                } else if overview.magnitudeEnergy.coveredSeconds > 0 {
+                    tile("Energy magnitude", overview.magnitudeEnergy.suppliedWh, unit: "Wh")
+                }
+                if let coverage = overview.coverage(of: overview.telemetrySeconds) {
+                    MetricTile(title: "Telemetry coverage", value: coverage)
+                }
+            }
+            if let caption {
+                Text(caption)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.dim)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private var caption: String? {
+        if let signed = overview.coverage(of: overview.signedEnergy.coveredSeconds) {
+            return "Estimated energy covers \(signed) of the recording with known power direction. Gaps over 3 s are excluded."
+        }
+        if let magnitude = overview.coverage(of: overview.magnitudeEnergy.coveredSeconds) {
+            return "Estimated energy magnitude covers \(magnitude) of the recording. Power direction was unavailable for this estimate."
+        }
+        return nil
+    }
+
+    private func tile(_ title: String, _ value: Double, unit: String) -> some View {
+        MetricTile(title: title, value: Fmt.num(value, decimals: 2), unit: unit)
     }
 }
 
@@ -326,13 +661,32 @@ private struct RecordedRidePlot: Sendable {
 
     let metric: RecordedRideMetric
     let points: [Point]
+    let timeline: [Int]
     let duration: TimeInterval
+    let low: Double
+    let high: Double
+    let isolatedPoints: Set<Int>
+
+    private init(metric: RecordedRideMetric, points: [Point], timeline: [Int], duration: TimeInterval) {
+        self.metric = metric
+        self.points = points
+        self.timeline = timeline
+        self.duration = duration
+        low = points.map(\.value).min() ?? 0
+        high = points.map(\.value).max() ?? 0
+        var counts: [Int: Int] = [:]
+        for point in points { counts[point.segment, default: 0] += 1 }
+        isolatedPoints = Set(points.lazy.filter { counts[$0.segment] == 1 }.map(\.id))
+    }
 
     /// Keep up to four readings per bucket, including extrema, for long rides.
     /// The full telemetry remains available through the reading browser.
-    static func make(metric: RecordedRideMetric, samples: [RideTelemetrySample], startedAt: Date) -> Self {
-        let bucketSize = max(1, (samples.count + 119) / 120)
+    static func make(metric: RecordedRideMetric, samples: [RideTelemetrySample], startedAt: Date,
+                     bucketLimit: Int) -> Self {
+        let bucketSize = max(1, (samples.count + bucketLimit - 1) / bucketLimit)
         var points: [Point] = []
+        var timeline: [Int] = []
+        var needsTimelineSort = false
         var bucket: Bucket?
         var previousElapsed: TimeInterval?
         var duration: TimeInterval = 0
@@ -347,6 +701,8 @@ private struct RecordedRidePlot: Sendable {
             let elapsed = max(0, sample.recordedAt.timeIntervalSince(startedAt))
             duration = max(duration, elapsed)
             guard let value = metric.value(in: sample), value.isFinite else { continue }
+            if let last = timeline.last, sample.recordedAt < samples[last].recordedAt { needsTimelineSort = true }
+            timeline.append(index)
             if let previousElapsed, elapsed < previousElapsed || elapsed - previousElapsed > 10 { segment += 1 }
             previousElapsed = elapsed
             let point = Point(id: index, elapsed: elapsed, value: value, segment: segment)
@@ -357,7 +713,10 @@ private struct RecordedRidePlot: Sendable {
             }
         }
         if let bucket { points.append(contentsOf: bucket.points) }
-        return Self(metric: metric, points: points, duration: duration)
+        if needsTimelineSort, !Task.isCancelled {
+            timeline.sort { samples[$0].recordedAt < samples[$1].recordedAt }
+        }
+        return Self(metric: metric, points: points, timeline: timeline, duration: duration)
     }
 
     private struct Bucket {
@@ -393,7 +752,8 @@ private struct RecordedRideTrendView: View {
     let ride: RideRecording
     let metrics: [RecordedRideMetric]
     @State private var metric: RecordedRideMetric
-    @State private var plot: RecordedRidePlot?
+    @State private var overlays: [RecordedRideMetric] = []
+    @State private var plots: [RecordedRidePlot] = []
     @State private var selectedSeconds: Double?
 
     init(ride: RideRecording, metrics: [RecordedRideMetric]) {
@@ -401,6 +761,8 @@ private struct RecordedRideTrendView: View {
         self.metrics = metrics
         _metric = State(initialValue: metrics.first ?? .watts)
     }
+
+    private var selectedMetrics: [RecordedRideMetric] { [metric] + overlays.filter { $0 != metric } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -412,13 +774,28 @@ private struct RecordedRideTrendView: View {
                     Text(item.optionLabel).tag(item)
                 }
             }
-            if let plot, plot.metric == metric {
-                if plot.points.isEmpty {
-                    Text("No readings for this metric.")
+            if metrics.count > 1 {
+                Menu {
+                    ForEach(metrics.filter { $0 != metric }, id: \.self) { item in
+                        Button {
+                            toggleOverlay(item)
+                        } label: {
+                            Label(item.optionLabel, systemImage: overlays.contains(item) ? "checkmark.circle.fill" : "circle")
+                        }
+                        .disabled(!overlays.contains(item) && selectedMetrics.count >= 3)
+                    }
+                } label: {
+                    Label("Compare metrics", systemImage: "chart.xyaxis.line")
+                }
+                .glassButton()
+            }
+            if plots.map(\.metric) == selectedMetrics {
+                if plots.contains(where: { !$0.points.isEmpty }) {
+                    trend(plots)
+                } else {
+                    Text("No readings for these metrics.")
                         .font(.footnote)
                         .foregroundStyle(Theme.dim)
-                } else {
-                    trend(plot)
                 }
             } else {
                 ProgressView("Preparing chart…")
@@ -427,44 +804,54 @@ private struct RecordedRideTrendView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
-        .task(id: metric) { await updatePlot() }
+        .onChange(of: metric) { _, selected in overlays.removeAll { $0 == selected } }
+        .task(id: selectedMetrics) { await updatePlots() }
     }
 
     @MainActor
-    private func updatePlot() async {
+    private func updatePlots() async {
         selectedSeconds = nil
         let sampleData = ride.samples
         let startedAt = ride.summary.startedAt
-        let selectedMetric = metric
+        let selected = selectedMetrics
         let job = Task.detached(priority: .userInitiated) {
-            RecordedRidePlot.make(metric: selectedMetric, samples: sampleData, startedAt: startedAt)
+            selected.map {
+                RecordedRidePlot.make(metric: $0, samples: sampleData, startedAt: startedAt,
+                                      bucketLimit: 120 / selected.count)
+            }
         }
         let result = await withTaskCancellationHandler {
             await job.value
         } onCancel: {
             job.cancel()
         }
-        if !Task.isCancelled { plot = result }
+        if !Task.isCancelled { plots = result }
     }
 
-    private func trend(_ plot: RecordedRidePlot) -> some View {
-        let selected = selectedPoint(in: plot.points)
+    private func toggleOverlay(_ item: RecordedRideMetric) {
+        if let index = overlays.firstIndex(of: item) { overlays.remove(at: index) }
+        else if selectedMetrics.count < 3 { overlays.append(item) }
+    }
+
+    private func trend(_ plots: [RecordedRidePlot]) -> some View {
+        let comparison = plots.count > 1
         return VStack(alignment: .leading, spacing: 10) {
-            chart(plot, selected: selected)
-            if let reading = selected ?? plot.points.last {
-                HStack {
-                    Text("\(selected == nil ? "Last reading" : "Selected") · \(RecordedRideFormatting.elapsed(reading.elapsed))")
-                        .foregroundStyle(Theme.dim)
-                    Spacer(minLength: 8)
-                    Text(RecordedRideFormatting.number(reading.value, unit: metric.unit))
-                        .monospacedDigit()
-                }
-                .font(.footnote)
-                .accessibilityElement(children: .combine)
+            chart(plots, comparison: comparison)
+            if comparison {
+                Text("Each line uses 0–100% of its own range. Reading values below use the original units.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
             }
-            if let selected {
+            if let selectedSeconds {
+                Text("Nearest readings · \(RecordedRideFormatting.elapsed(selectedSeconds))")
+                    .font(.footnote.weight(.semibold))
+            }
+            ForEach(plots.indices, id: \.self) { index in
+                legendRow(plots[index], index: index, comparison: comparison)
+            }
+            if let first = plots.first, let selectedIndex = selectedIndex(in: first) {
                 NavigationLink {
-                    RecordedRideSampleView(sample: ride.samples[selected.id], startedAt: ride.summary.startedAt)
+                    RecordedRideSampleView(sample: ride.samples[selectedIndex], startedAt: ride.summary.startedAt)
                 } label: {
                     Label("Open selected reading", systemImage: "info.circle")
                 }
@@ -473,33 +860,51 @@ private struct RecordedRideTrendView: View {
         }
     }
 
-    private func chart(_ plot: RecordedRidePlot, selected: RecordedRidePlot.Point?) -> some View {
-        Chart {
-            ForEach(plot.points) { point in
-                LineMark(
-                    x: .value("Elapsed time", point.elapsed),
-                    y: .value(metric.title, point.value),
-                    series: .value("Segment", point.segment)
-                )
-                .foregroundStyle(appearance.accent.color)
-                if plot.points.count <= 40 {
-                    PointMark(x: .value("Elapsed time", point.elapsed), y: .value(metric.title, point.value))
-                        .symbolSize(12)
-                        .foregroundStyle(appearance.accent.color)
+    private func legendRow(_ plot: RecordedRidePlot, index: Int, comparison: Bool) -> some View {
+        let readingIndex = selectedSeconds == nil ? plot.timeline.last : selectedIndex(in: plot)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: legendSymbol(index))
+                .foregroundStyle(lineColor(index))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(plot.metric.title).fontWeight(.semibold)
+                if comparison {
+                    Text("\(Fmt.num(plot.low))–\(RecordedRideFormatting.number(plot.high, unit: plot.metric.unit))")
+                        .foregroundStyle(Theme.dim)
                 }
             }
-            if let selected {
-                RuleMark(x: .value("Selected time", selected.elapsed))
+            Spacer(minLength: 4)
+            if let readingIndex, let value = plot.metric.value(in: ride.samples[readingIndex]) {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(RecordedRideFormatting.number(value, unit: plot.metric.unit))
+                        .monospacedDigit()
+                    Text(RecordedRideFormatting.elapsed(elapsed(for: readingIndex)))
+                        .foregroundStyle(Theme.dim)
+                }
+            } else {
+                Text("No nearby reading").foregroundStyle(Theme.dim)
+            }
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func chart(_ plots: [RecordedRidePlot], comparison: Bool) -> some View {
+        let duration = plots.map(\.duration).max() ?? 0
+        let axis: ClosedRange<Double> = comparison ? 0...100 : axisRange(for: plots.first)
+        Chart {
+            ForEach(plots.indices, id: \.self) { index in
+                marks(for: plots[index], index: index, comparison: comparison)
+            }
+            if let selectedSeconds {
+                RuleMark(x: .value("Selected time", selectedSeconds))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .foregroundStyle(Theme.dim)
                     .accessibilityHidden(true)
-                PointMark(x: .value("Selected time", selected.elapsed), y: .value(metric.title, selected.value))
-                    .symbolSize(42)
-                    .foregroundStyle(appearance.accent.color)
-                    .accessibilityHidden(true)
             }
         }
-        .chartXScale(domain: 0...max(1, plot.duration))
+        .chartXScale(domain: 0...max(1, duration))
+        .chartYScale(domain: axis)
         .chartXSelection(value: $selectedSeconds)
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { tick in
@@ -512,18 +917,102 @@ private struct RecordedRideTrendView: View {
             }
         }
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { tick in
                 AxisGridLine().foregroundStyle(Theme.hairline)
-                AxisValueLabel()
+                AxisValueLabel {
+                    if let value = tick.as(Double.self) {
+                        Text(comparison ? "\(Fmt.whole(value))%" : Fmt.num(value))
+                    }
+                }
             }
         }
         .frame(height: 190)
-        .accessibilityLabel(metric.optionLabel)
+        .accessibilityLabel(comparison ? "Comparison of \(plots.map { $0.metric.title }.joined(separator: ", "))" : metric.optionLabel)
     }
 
-    private func selectedPoint(in points: [RecordedRidePlot.Point]) -> RecordedRidePlot.Point? {
-        guard let selectedSeconds else { return nil }
-        return points.min { abs($0.elapsed - selectedSeconds) < abs($1.elapsed - selectedSeconds) }
+    @ChartContentBuilder
+    private func marks(for plot: RecordedRidePlot, index: Int, comparison: Bool) -> some ChartContent {
+        let low = plot.low
+        let high = plot.high
+        let color = lineColor(index)
+        let isolated = plot.isolatedPoints
+        ForEach(plot.points) { point in
+            let value = chartValue(point.value, low: low, high: high, comparison: comparison)
+            LineMark(
+                x: .value("Elapsed time", point.elapsed),
+                y: .value(plot.metric.title, value),
+                series: .value("Series", "\(index).\(point.segment)")
+            )
+            .lineStyle(StrokeStyle(lineWidth: 2, dash: lineDash(index)))
+            .foregroundStyle(color)
+            if plot.points.count <= 40 || isolated.contains(point.id) {
+                PointMark(x: .value("Elapsed time", point.elapsed), y: .value(plot.metric.title, value))
+                    .symbolSize(12)
+                    .foregroundStyle(color)
+            }
+        }
+        if let index = selectedIndex(in: plot), let value = plot.metric.value(in: ride.samples[index]) {
+            PointMark(x: .value("Selected time", elapsed(for: index)),
+                      y: .value(plot.metric.title, chartValue(value, low: low, high: high, comparison: comparison)))
+                .symbolSize(42)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func chartValue(_ value: Double, low: Double, high: Double, comparison: Bool) -> Double {
+        guard comparison else { return value }
+        return high > low ? (value - low) / (high - low) * 100 : 50
+    }
+
+    private func axisRange(for plot: RecordedRidePlot?) -> ClosedRange<Double> {
+        guard let plot else { return 0...1 }
+        let span = plot.high - plot.low
+        if span > 0 { return (plot.low - span * 0.06)...(plot.high + span * 0.06) }
+        let pad = max(abs(plot.low) * 0.05, 0.1)
+        return (plot.low - pad)...(plot.high + pad)
+    }
+
+    private func selectedIndex(in plot: RecordedRidePlot) -> Int? {
+        guard let selectedSeconds, !plot.timeline.isEmpty else { return nil }
+        // The drawing keeps only a few points per bucket. The cursor searches original readings.
+        var lower = 0
+        var upper = plot.timeline.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if elapsed(for: plot.timeline[middle]) < selectedSeconds { lower = middle + 1 }
+            else { upper = middle }
+        }
+        let candidates = [max(0, lower - 1), min(lower, plot.timeline.count - 1)]
+        let closest = candidates.map { plot.timeline[$0] }.min {
+            abs(elapsed(for: $0) - selectedSeconds) < abs(elapsed(for: $1) - selectedSeconds)
+        }
+        guard let closest, abs(elapsed(for: closest) - selectedSeconds) <= 3 else { return nil }
+        return closest
+    }
+
+    private func elapsed(for index: Int) -> TimeInterval {
+        max(0, ride.samples[index].recordedAt.timeIntervalSince(ride.summary.startedAt))
+    }
+
+    private func lineColor(_ index: Int) -> Color {
+        switch index {
+        case 0: return appearance.accent.color
+        case 1: return .orange
+        default: return .purple
+        }
+    }
+
+    private func lineDash(_ index: Int) -> [CGFloat] {
+        switch index {
+        case 0: return []
+        case 1: return [6, 4]
+        default: return [2, 4]
+        }
+    }
+
+    private func legendSymbol(_ index: Int) -> String {
+        index == 0 ? "minus" : "ellipsis"
     }
 }
 

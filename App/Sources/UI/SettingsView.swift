@@ -68,6 +68,12 @@ struct SettingsView: View {
                          icon: "bolt.horizontal")
             }
             .toggleStyle(MonoToggleStyle())
+            Toggle(isOn: $model.backgroundReadings) {
+                RowLabel(title: "Background readings",
+                         subtitle: "Refreshes live readings when iOS lets Solta5 run in the background.",
+                         icon: "moon.zzz")
+            }
+            .toggleStyle(MonoToggleStyle())
         }
     }
 

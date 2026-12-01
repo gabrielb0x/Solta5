@@ -55,9 +55,14 @@ private let crcTable: [UInt32] = {
 
 /// CRC32 (IEEE 802.3, zlib-compatible) — matches Python `zlib.crc32`.
 public func crc32(_ bytes: [UInt8]) -> UInt32 {
-    var c: UInt32 = 0xFFFFFFFF
-    for b in bytes {
-        c = crcTable[Int((c ^ UInt32(b)) & 0xff)] ^ (c >> 8)
+    updateCRC32(0xFFFFFFFF, with: bytes) ^ 0xFFFFFFFF
+}
+
+/// Updates the internal, unfinalized CRC32 state across consecutive chunks.
+func updateCRC32(_ checksum: UInt32, with bytes: some Sequence<UInt8>) -> UInt32 {
+    var checksum = checksum
+    for byte in bytes {
+        checksum = crcTable[Int((checksum ^ UInt32(byte)) & 0xff)] ^ (checksum >> 8)
     }
-    return c ^ 0xFFFFFFFF
+    return checksum
 }

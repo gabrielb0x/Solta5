@@ -5,6 +5,7 @@ public final class RideArchiveStore {
     public enum ArchiveError: LocalizedError {
         case alreadyRecording
         case notRecording
+        case cannotDeleteActiveRide
         case invalidDate
         case invalidSample
         case invalidArchive
@@ -13,6 +14,7 @@ public final class RideArchiveStore {
             switch self {
             case .alreadyRecording: return "A ride is already being recorded."
             case .notRecording: return "There is no active recording."
+            case .cannotDeleteActiveRide: return "Stop recording before deleting this ride."
             case .invalidDate: return "The recording timestamp is invalid."
             case .invalidSample: return "The reading could not be saved."
             case .invalidArchive: return "This ride archive could not be opened."
@@ -176,6 +178,18 @@ public final class RideArchiveStore {
     /// Visit each usable reading in wire order without retaining the archive in memory.
     public func readSamples(in id: UUID, _ visit: (RideTelemetrySample) throws -> Void) throws {
         _ = try scan(archiveURL(for: id), id: id, visit)
+    }
+
+    /// Delete a finished or recovered ride. A retry is safe if a file is already gone.
+    public func deleteRide(id: UUID) throws {
+        guard active?.header.id != id else { throw ArchiveError.cannotDeleteActiveRide }
+        for url in [indexURL(for: id), archiveURL(for: id)] {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+                continue
+            }
+        }
     }
 
     private func scan(

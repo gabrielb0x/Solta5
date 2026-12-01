@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.10.0] — 2026-12-01
+
+### Ride review
+
+- Open a saved ride for a summary of the available readings and compare multiple metrics against the same timeline.
+- Share a ZIP containing timestamped telemetry in CSV and JSON Lines, plus a manifest and a guide to the data.
+- Delete a saved ride after confirming the action.
+
+### Bluetooth
+
+- Background readings are enabled by default for a connected scooter, even when no recording is active. The app keeps processing Bluetooth events when iOS delivers them, including while the screen is locked.
+
 ## [1.9.0] — 2026-12-01
 
 ### Appearance
