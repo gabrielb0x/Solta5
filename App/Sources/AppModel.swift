@@ -701,7 +701,7 @@ final class AppModel: ObservableObject {
             archiveFlushGeneration += 1
             let generation = archiveFlushGeneration
             archiveFlushTask = UIApplication.shared.beginBackgroundTask(withName: "Save scooter readings") { [weak self] in
-                Task { @MainActor in self?.finishArchiveFlush(generation) }
+                self?.finishArchiveFlush(generation)
             }
             rideArchive.checkpoint { [weak self] in self?.finishArchiveFlush(generation) }
             return
