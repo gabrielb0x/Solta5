@@ -38,7 +38,11 @@ struct ChangelogView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard case .loading = content else { return }
-            guard let url = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md"),
+            let bundle = Bundle.main
+            let localizedURL = bundle.preferredLocalizations.first == "fr"
+                ? bundle.url(forResource: "CHANGELOG", withExtension: "md", subdirectory: nil, localization: "fr")
+                : nil
+            guard let url = localizedURL ?? bundle.url(forResource: "CHANGELOG", withExtension: "md"),
                   let markdown = try? String(contentsOf: url, encoding: .utf8) else {
                 content = .unavailable
                 return

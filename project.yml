@@ -18,6 +18,7 @@ targets:
     sources:
       - path: App/Sources
       - path: App/Resources/Assets.xcassets
+      - path: App/Resources/Localization
       - path: CHANGELOG.md
         buildPhase: resources
     dependencies:
@@ -27,8 +28,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.solta5.app
         PRODUCT_NAME: Solta5
-        MARKETING_VERSION: "1.10.0"
-        CURRENT_PROJECT_VERSION: "12"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "13"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: App/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO

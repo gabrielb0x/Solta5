@@ -15,7 +15,7 @@ struct RecordedRidesCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 recordingControls
                 if let error = archive.errorMessage {
-                    Label(error, systemImage: "exclamationmark.triangle")
+                    Label(L10n.text(error), systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(Theme.warn)
                         .fixedSize(horizontal: false, vertical: true)
@@ -142,7 +142,7 @@ private struct RecordedRideArchiveView: View {
         )) {
             Button("OK", role: .cancel) { }
         } message: {
-            Text(deletionError ?? "")
+            Text(L10n.text(deletionError ?? ""))
         }
         .task(id: pendingDeletion) {
             guard let id = pendingDeletion else { return }
@@ -167,7 +167,7 @@ private struct RecordedRideRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.startedAt, format: .dateTime.day().month(.abbreviated).year().hour().minute())
                     .font(.headline)
-                Text("\(summary.sampleCount.formatted()) readings · \(RecordedRideFormatting.duration(summary))")
+                Text(L10n.format("%@ readings · %@", summary.sampleCount.formatted(), RecordedRideFormatting.duration(summary)))
                     .font(.footnote)
                     .foregroundStyle(Theme.dim)
                 if summary.isInterrupted {
@@ -251,7 +251,7 @@ private struct RecordedRideDetailView: View {
         }
         .safeAreaInset(edge: .top) {
             if let action {
-                ProgressView(action.progressText)
+                ProgressView(L10n.text(action.progressText))
                     .card(12)
                     .padding(.horizontal, 16)
             }
@@ -267,7 +267,7 @@ private struct RecordedRideDetailView: View {
         )) {
             Button("OK", role: .cancel) { }
         } message: {
-            Text(actionError ?? "")
+            Text(L10n.text(actionError ?? ""))
         }
         .sheet(item: $shareItem, onDismiss: clearExport) { item in
             RecordedRideShareSheet(url: item.url) { shareItem = nil }
@@ -284,7 +284,7 @@ private struct RecordedRideDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(ride.summary.startedAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
                         .font(.headline)
-                    Text("\(RecordedRideFormatting.duration(ride.summary)) · \(ride.samples.count.formatted()) readings")
+                    Text(L10n.format("%@ · %@ readings", RecordedRideFormatting.duration(ride.summary), ride.samples.count.formatted()))
                         .font(.subheadline)
                         .foregroundStyle(Theme.dim)
                     if ride.summary.isInterrupted {
@@ -301,7 +301,7 @@ private struct RecordedRideDetailView: View {
                 } else {
                     RecordedRideSummaryCard(overview: overview)
                     if !overview.metrics.isEmpty {
-                        RecordedRideTrendView(ride: ride, metrics: overview.metrics)
+                        RecordedRideTrendView(ride: ride, metrics: overview.metrics, duration: overview.duration)
                     }
                     NavigationLink {
                         RecordedRideSamplesView(ride: ride)
@@ -438,6 +438,7 @@ private struct RecordedRideOverview: Sendable {
 
     static func make(summary: RideArchiveSummary, samples: [RideTelemetrySample]) -> Self {
         var lastSampleTime: TimeInterval?
+        var observedEnd: TimeInterval = 0
         var lastSpeed: (seconds: TimeInterval, value: Double)?
         var speedIntegral = 0.0
         var speedSeconds = 0.0
@@ -457,6 +458,7 @@ private struct RecordedRideOverview: Sendable {
             if index.isMultiple(of: 1_024), Task.isCancelled { break }
             let seconds = sample.recordedAt.timeIntervalSince(summary.startedAt)
             guard seconds.isFinite, seconds >= 0 else { continue }
+            observedEnd = max(observedEnd, seconds)
             if let lastSampleTime {
                 let span = seconds - lastSampleTime
                 if span > 0, span <= maximumGap { telemetrySeconds += span }
@@ -510,7 +512,7 @@ private struct RecordedRideOverview: Sendable {
             }
         }
 
-        let duration = summary.endedAt?.timeIntervalSince(summary.startedAt) ?? lastSampleTime ?? 0
+        let duration = max(observedEnd, summary.endedAt?.timeIntervalSince(summary.startedAt) ?? 0)
         let distance: Double?
         if !odometerReset, let firstOdometer, let lastOdometer {
             distance = lastOdometer - firstOdometer
@@ -571,10 +573,10 @@ private struct RecordedRideSummaryCard: View {
 
     private var caption: String? {
         if let signed = overview.coverage(of: overview.signedEnergy.coveredSeconds) {
-            return "Estimated energy covers \(signed) of the recording with known power direction. Gaps over 3 s are excluded."
+            return L10n.format("Estimated energy covers %@ of the recording with known power direction. Gaps over 3 s are excluded.", signed)
         }
         if let magnitude = overview.coverage(of: overview.magnitudeEnergy.coveredSeconds) {
-            return "Estimated energy magnitude covers \(magnitude) of the recording. Power direction was unavailable for this estimate."
+            return L10n.format("Estimated energy magnitude covers %@ of the recording. Power direction was unavailable for this estimate.", magnitude)
         }
         return nil
     }
@@ -593,11 +595,12 @@ private enum RecordedRideMetric: Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .watts: return "Battery power"
-        case .averageSpeed: return "Average speed"
-        case .heatLoss: return "Estimated heat loss"
-        case .temperatureRise: return "Estimated temperature rise"
-        case .property(let key, _): return Catalog.labels[key] ?? "Property \(key)"
+        case .watts: return L10n.text("Battery power")
+        case .averageSpeed: return L10n.text("Average speed")
+        case .heatLoss: return L10n.text("Estimated heat loss")
+        case .temperatureRise: return L10n.text("Estimated temperature rise")
+        case .property(let key, _):
+            return Catalog.labels[key].map(L10n.text) ?? L10n.format("Property %@", key)
         }
     }
 
@@ -608,6 +611,11 @@ private enum RecordedRideMetric: Hashable, Sendable {
         case .temperatureRise: return "°C"
         case .property(_, let unit): return unit
         }
+    }
+
+    var maximumGap: TimeInterval {
+        if case .property = self { return 10 }
+        return 3
     }
 
     var optionLabel: String {
@@ -651,6 +659,64 @@ private enum RecordedRideMetric: Hashable, Sendable {
     }
 }
 
+private struct RecordedRideSeries: Sendable {
+    struct Entry: Sendable {
+        let sampleIndex: Int
+        let elapsed: TimeInterval
+        let segment: Int
+    }
+
+    let metric: RecordedRideMetric
+    let timeline: [Entry]
+
+    static func make(metric: RecordedRideMetric, samples: [RideTelemetrySample], startedAt: Date) -> Self {
+        var timeline: [Entry] = []
+        var needsSort = false
+        var previous: TimeInterval?
+        var segment = 0
+        let gap = metric.maximumGap
+        for (index, sample) in samples.enumerated() {
+            if index.isMultiple(of: 1_024), Task.isCancelled { break }
+            guard metric.value(in: sample)?.isFinite == true else { continue }
+            let elapsed = max(0, sample.recordedAt.timeIntervalSince(startedAt))
+            guard elapsed.isFinite else { continue }
+            if let previous {
+                if elapsed < previous { needsSort = true }
+                if elapsed < previous || elapsed - previous > gap { segment += 1 }
+            }
+            timeline.append(Entry(sampleIndex: index, elapsed: elapsed, segment: segment))
+            previous = elapsed
+        }
+        if needsSort, !Task.isCancelled {
+            timeline.sort { $0.elapsed == $1.elapsed ? $0.sampleIndex < $1.sampleIndex : $0.elapsed < $1.elapsed }
+        }
+        return Self(metric: metric, timeline: timeline)
+    }
+
+    func indices(in window: ClosedRange<TimeInterval>) -> Range<Int> {
+        boundary(at: window.lowerBound, after: false)..<boundary(at: window.upperBound, after: true)
+    }
+
+    func nearest(to time: TimeInterval, in range: Range<Int>) -> Entry? {
+        guard !range.isEmpty else { return nil }
+        let next = max(range.lowerBound, min(range.upperBound, boundary(at: time, after: false)))
+        let candidates = [max(range.lowerBound, next - 1), min(next, range.upperBound - 1)]
+        return candidates.map { timeline[$0] }.min { abs($0.elapsed - time) < abs($1.elapsed - time) }
+    }
+
+    private func boundary(at time: TimeInterval, after: Bool) -> Int {
+        var lower = 0
+        var upper = timeline.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            let elapsed = timeline[middle].elapsed
+            if elapsed < time || (after && elapsed == time) { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lower
+    }
+}
+
 private struct RecordedRidePlot: Sendable {
     struct Point: Identifiable, Sendable {
         let id: Int
@@ -659,19 +725,19 @@ private struct RecordedRidePlot: Sendable {
         let segment: Int
     }
 
-    let metric: RecordedRideMetric
+    let series: RecordedRideSeries
+    let visible: Range<Int>
     let points: [Point]
-    let timeline: [Int]
-    let duration: TimeInterval
     let low: Double
     let high: Double
     let isolatedPoints: Set<Int>
 
-    private init(metric: RecordedRideMetric, points: [Point], timeline: [Int], duration: TimeInterval) {
-        self.metric = metric
+    var metric: RecordedRideMetric { series.metric }
+
+    private init(series: RecordedRideSeries, visible: Range<Int>, points: [Point]) {
+        self.series = series
+        self.visible = visible
         self.points = points
-        self.timeline = timeline
-        self.duration = duration
         low = points.map(\.value).min() ?? 0
         high = points.map(\.value).max() ?? 0
         var counts: [Int: Int] = [:]
@@ -679,44 +745,48 @@ private struct RecordedRidePlot: Sendable {
         isolatedPoints = Set(points.lazy.filter { counts[$0.segment] == 1 }.map(\.id))
     }
 
-    /// Keep up to four readings per bucket, including extrema, for long rides.
-    /// The full telemetry remains available through the reading browser.
-    static func make(metric: RecordedRideMetric, samples: [RideTelemetrySample], startedAt: Date,
-                     bucketLimit: Int) -> Self {
-        let bucketSize = max(1, (samples.count + bucketLimit - 1) / bucketLimit)
-        var points: [Point] = []
-        var timeline: [Int] = []
-        var needsTimelineSort = false
-        var bucket: Bucket?
-        var previousElapsed: TimeInterval?
-        var duration: TimeInterval = 0
-        var segment = 0
+    /// Smooth before downsampling. Only the visible interval uses drawing buckets.
+    static func make(series: RecordedRideSeries, samples: [RideTelemetrySample], window: ClosedRange<TimeInterval>,
+                     smoothingWindow: TimeInterval, bucketLimit: Int) -> Self {
+        let visible = series.indices(in: window)
+        guard !visible.isEmpty else { return Self(series: series, visible: visible, points: []) }
+        var smoothingStart = visible.lowerBound
+        var smoothed: [Double?] = []
+        if smoothingWindow > 0 {
+            // Include adjacent samples whose time cells can extend into the smoothing window.
+            let padding = (smoothingWindow + series.metric.maximumGap) / 2
+            let context = series.indices(in: (window.lowerBound - padding)...(window.upperBound + padding))
+            smoothingStart = context.lowerBound
+            let source = series.timeline[context].map { entry in
+                ChartSmoothing.Point(time: entry.elapsed, value: series.metric.value(in: samples[entry.sampleIndex]),
+                                     segment: entry.segment)
+            }
+            smoothed = ChartSmoothing.values(for: source, window: smoothingWindow, maximumGap: series.metric.maximumGap)
+        }
 
-        for (index, sample) in samples.enumerated() {
+        var points: [Point] = []
+        var bucket: Bucket?
+        var lastBucket = -1
+        let span = window.upperBound - window.lowerBound
+        for index in visible {
             if index.isMultiple(of: 1_024), Task.isCancelled { break }
-            if index.isMultiple(of: bucketSize), let completed = bucket {
-                points.append(contentsOf: completed.points)
+            let entry = series.timeline[index]
+            let value = smoothed.isEmpty ? series.metric.value(in: samples[entry.sampleIndex]) : smoothed[index - smoothingStart]
+            guard let value, value.isFinite else { continue }
+            let position = (entry.elapsed - window.lowerBound) / span
+            let target = min(bucketLimit - 1, Int(max(0, position) * Double(bucketLimit)))
+            if target != lastBucket {
+                if let bucket { points.append(contentsOf: bucket.points) }
                 bucket = nil
+                lastBucket = target
             }
-            let elapsed = max(0, sample.recordedAt.timeIntervalSince(startedAt))
-            duration = max(duration, elapsed)
-            guard let value = metric.value(in: sample), value.isFinite else { continue }
-            if let last = timeline.last, sample.recordedAt < samples[last].recordedAt { needsTimelineSort = true }
-            timeline.append(index)
-            if let previousElapsed, elapsed < previousElapsed || elapsed - previousElapsed > 10 { segment += 1 }
-            previousElapsed = elapsed
-            let point = Point(id: index, elapsed: elapsed, value: value, segment: segment)
-            if bucket == nil {
-                bucket = Bucket(point)
-            } else {
-                bucket?.add(point)
-            }
+
+            let point = Point(id: entry.sampleIndex, elapsed: entry.elapsed, value: value, segment: entry.segment)
+            if bucket == nil { bucket = Bucket(point) }
+            else { bucket?.add(point) }
         }
         if let bucket { points.append(contentsOf: bucket.points) }
-        if needsTimelineSort, !Task.isCancelled {
-            timeline.sort { samples[$0].recordedAt < samples[$1].recordedAt }
-        }
-        return Self(metric: metric, points: points, timeline: timeline, duration: duration)
+        return Self(series: series, visible: visible, points: points)
     }
 
     private struct Bucket {
@@ -742,27 +812,48 @@ private struct RecordedRidePlot: Sendable {
             var ids = Set<Int>()
             return [first, lowest, highest, last]
                 .filter { ids.insert($0.id).inserted }
-                .sorted { $0.id < $1.id }
+                .sorted { $0.elapsed == $1.elapsed ? $0.id < $1.id : $0.elapsed < $1.elapsed }
         }
     }
 }
 
 private struct RecordedRideTrendView: View {
+    private struct DrawingKey: Hashable, Sendable {
+        let metrics: [RecordedRideMetric]
+        let viewport: RideChartViewport
+        let smoothing: ChartSmoothingLevel
+    }
+
+    private struct Drawing {
+        let key: DrawingKey
+        let plots: [RecordedRidePlot]
+    }
+
     @Environment(\.appAppearance) private var appearance
+    @AppStorage(ChartSmoothingLevel.preferenceKey) private var smoothing: ChartSmoothingLevel = .off
     let ride: RideRecording
     let metrics: [RecordedRideMetric]
     @State private var metric: RecordedRideMetric
     @State private var overlays: [RecordedRideMetric] = []
-    @State private var plots: [RecordedRidePlot] = []
+    @State private var series: [RecordedRideSeries] = []
+    @State private var drawing: Drawing?
+    @State private var viewport: RideChartViewport
+    @State private var pendingPan: TimeInterval?
     @State private var selectedSeconds: Double?
 
-    init(ride: RideRecording, metrics: [RecordedRideMetric]) {
+    init(ride: RideRecording, metrics: [RecordedRideMetric], duration: TimeInterval) {
         self.ride = ride
         self.metrics = metrics
         _metric = State(initialValue: metrics.first ?? .watts)
+        _viewport = State(initialValue: RideChartViewport(duration: duration))
     }
 
     private var selectedMetrics: [RecordedRideMetric] { [metric] + overlays.filter { $0 != metric } }
+
+    private var drawingKey: DrawingKey? {
+        guard series.map(\.metric) == selectedMetrics else { return nil }
+        return DrawingKey(metrics: selectedMetrics, viewport: viewport, smoothing: smoothing)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -789,13 +880,20 @@ private struct RecordedRideTrendView: View {
                 }
                 .glassButton()
             }
-            if plots.map(\.metric) == selectedMetrics {
-                if plots.contains(where: { !$0.points.isEmpty }) {
-                    trend(plots)
+            Picker("Chart smoothing", selection: $smoothing) {
+                ForEach(ChartSmoothingLevel.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            zoomControls
+            if let drawing, drawing.key == drawingKey {
+                if drawing.plots.contains(where: { !$0.points.isEmpty }) {
+                    trend(drawing.plots)
                 } else {
-                    Text("No readings for these metrics.")
+                    Text("No readings in this time window.")
                         .font(.footnote)
                         .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, minHeight: 160)
                 }
             } else {
                 ProgressView("Preparing chart…")
@@ -805,27 +903,119 @@ private struct RecordedRideTrendView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
         .onChange(of: metric) { _, selected in overlays.removeAll { $0 == selected } }
-        .task(id: selectedMetrics) { await updatePlots() }
+        .task(id: selectedMetrics) { await updateSeries() }
+        .task(id: drawingKey) {
+            if let drawingKey { await updatePlots(for: drawingKey) }
+        }
     }
 
     @MainActor
-    private func updatePlots() async {
+    private func updateSeries() async {
         selectedSeconds = nil
         let sampleData = ride.samples
         let startedAt = ride.summary.startedAt
         let selected = selectedMetrics
         let job = Task.detached(priority: .userInitiated) {
-            selected.map {
-                RecordedRidePlot.make(metric: $0, samples: sampleData, startedAt: startedAt,
-                                      bucketLimit: 120 / selected.count)
-            }
+            selected.map { RecordedRideSeries.make(metric: $0, samples: sampleData, startedAt: startedAt) }
         }
         let result = await withTaskCancellationHandler {
             await job.value
         } onCancel: {
             job.cancel()
         }
-        if !Task.isCancelled { plots = result }
+        if !Task.isCancelled { series = result }
+    }
+
+    @MainActor
+    private func updatePlots(for key: DrawingKey) async {
+        let sampleData = ride.samples
+        let indexed = series
+        let job = Task.detached(priority: .userInitiated) {
+            indexed.map {
+                RecordedRidePlot.make(series: $0, samples: sampleData, window: key.viewport.window,
+                                      smoothingWindow: key.smoothing.window, bucketLimit: 120 / indexed.count)
+            }
+        }
+        let plots = await withTaskCancellationHandler {
+            await job.value
+        } onCancel: {
+            job.cancel()
+        }
+        if !Task.isCancelled { drawing = Drawing(key: key, plots: plots) }
+    }
+
+    private var zoomControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    zoom(by: 2, around: zoomAnchor)
+                } label: {
+                    Label("Zoom in", systemImage: "plus.magnifyingglass")
+                }
+                .disabled(!viewport.canZoomIn)
+                Button {
+                    zoom(by: 0.5, around: zoomAnchor)
+                } label: {
+                    Label("Zoom out", systemImage: "minus.magnifyingglass")
+                }
+                .disabled(!viewport.canZoomOut)
+                Button {
+                    pendingPan = nil
+                    viewport.reset()
+                } label: {
+                    Label("Reset zoom", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(!viewport.canZoomOut)
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+
+            let start = pendingPan ?? viewport.start
+            let end = min(viewport.duration, start + viewport.span)
+            Text(L10n.format("Visible window · %@ to %@", RecordedRideFormatting.elapsed(start),
+                            RecordedRideFormatting.elapsed(end)))
+                .font(.footnote)
+                .foregroundStyle(Theme.dim)
+                .monospacedDigit()
+
+            if viewport.latestStart > 0 {
+                Slider(value: panPosition, in: 0...viewport.latestStart, label: { Text("Pan through ride") }, onEditingChanged: editPan)
+                .accessibilityValue(RecordedRideFormatting.elapsed(start))
+            }
+        }
+    }
+
+    private var zoomAnchor: TimeInterval { selectedSeconds ?? viewport.start + viewport.span / 2 }
+
+    private var panPosition: Binding<Double> {
+        Binding(get: { pendingPan ?? viewport.start }, set: { position in
+            if pendingPan != nil { pendingPan = position }
+            else { pan(to: position) }
+        })
+    }
+
+    private func editPan(_ editing: Bool) {
+        if editing {
+            pendingPan = viewport.start
+        } else if let position = pendingPan {
+            pendingPan = nil
+            pan(to: position)
+        }
+    }
+
+    private func pan(to position: TimeInterval) {
+        viewport.pan(to: position)
+        clearCursorOutsideWindow()
+    }
+
+    private func zoom(by factor: Double, around anchor: TimeInterval) {
+        pendingPan = nil
+        viewport.zoom(by: factor, around: anchor)
+        clearCursorOutsideWindow()
+    }
+
+    private func clearCursorOutsideWindow() {
+        if let selectedSeconds, !viewport.window.contains(selectedSeconds) { self.selectedSeconds = nil }
     }
 
     private func toggleOverlay(_ item: RecordedRideMetric) {
@@ -838,12 +1028,17 @@ private struct RecordedRideTrendView: View {
         return VStack(alignment: .leading, spacing: 10) {
             chart(plots, comparison: comparison)
             if comparison {
-                Text("Each line uses 0–100% of its own range. Reading values below use the original units.")
+                Text("Each line uses 0–100% of its own visible range. Readings use their original units.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
+            }
+            if smoothing != .off {
+                Text("Lines are smoothed. The cursor shows the original readings.")
                     .font(.caption)
                     .foregroundStyle(Theme.dim)
             }
             if let selectedSeconds {
-                Text("Nearest readings · \(RecordedRideFormatting.elapsed(selectedSeconds))")
+                Text(L10n.format("Nearest readings · %@", RecordedRideFormatting.elapsed(selectedSeconds, includeMilliseconds: viewport.span < 5)))
                     .font(.footnote.weight(.semibold))
             }
             ForEach(plots.indices, id: \.self) { index in
@@ -861,7 +1056,8 @@ private struct RecordedRideTrendView: View {
     }
 
     private func legendRow(_ plot: RecordedRidePlot, index: Int, comparison: Bool) -> some View {
-        let readingIndex = selectedSeconds == nil ? plot.timeline.last : selectedIndex(in: plot)
+        let lastVisible = plot.visible.last.map { plot.series.timeline[$0].sampleIndex }
+        let readingIndex = selectedSeconds == nil ? lastVisible : selectedIndex(in: plot)
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: legendSymbol(index))
                 .foregroundStyle(lineColor(index))
@@ -890,28 +1086,27 @@ private struct RecordedRideTrendView: View {
     }
 
     private func chart(_ plots: [RecordedRidePlot], comparison: Bool) -> some View {
-        let duration = plots.map(\.duration).max() ?? 0
         let axis: ClosedRange<Double> = comparison ? 0...100 : axisRange(for: plots.first)
         return Chart {
             ForEach(plots.indices, id: \.self) { index in
                 marks(for: plots[index], index: index, comparison: comparison)
             }
             if let selectedSeconds {
-                RuleMark(x: .value("Selected time", selectedSeconds))
+                RuleMark(x: .value(L10n.text("Selected time"), selectedSeconds))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .foregroundStyle(Theme.dim)
                     .accessibilityHidden(true)
             }
         }
-        .chartXScale(domain: 0...max(1, duration))
+        .chartXScale(domain: viewport.window)
         .chartYScale(domain: axis)
         .chartXSelection(value: $selectedSeconds)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { tick in
+            AxisMarks(values: .automatic(desiredCount: viewport.span < 5 ? 3 : 4)) { tick in
                 AxisGridLine().foregroundStyle(Theme.hairline)
                 AxisValueLabel {
                     if let seconds = tick.as(Double.self) {
-                        Text(RecordedRideFormatting.elapsed(seconds))
+                        Text(RecordedRideFormatting.elapsed(seconds, includeMilliseconds: viewport.span < 5))
                     }
                 }
             }
@@ -927,7 +1122,13 @@ private struct RecordedRideTrendView: View {
             }
         }
         .frame(height: 190)
-        .accessibilityLabel(comparison ? "Comparison of \(plots.map { $0.metric.title }.joined(separator: ", "))" : metric.optionLabel)
+        .accessibilityLabel(comparison ? L10n.format("Comparison of %@", plots.map { $0.metric.title }.joined(separator: ", ")) : metric.optionLabel)
+        .simultaneousGesture(
+            MagnifyGesture().onEnded { value in
+                let anchor = viewport.start + Double(value.startAnchor.x) * viewport.span
+                zoom(by: Double(value.magnification), around: anchor)
+            }
+        )
     }
 
     @ChartContentBuilder
@@ -939,20 +1140,20 @@ private struct RecordedRideTrendView: View {
         ForEach(plot.points) { point in
             let value = chartValue(point.value, low: low, high: high, comparison: comparison)
             LineMark(
-                x: .value("Elapsed time", point.elapsed),
+                x: .value(L10n.text("Elapsed time"), point.elapsed),
                 y: .value(plot.metric.title, value),
-                series: .value("Series", "\(index).\(point.segment)")
+                series: .value(L10n.text("Series"), "\(index).\(point.segment)")
             )
             .lineStyle(StrokeStyle(lineWidth: 2, dash: lineDash(index)))
             .foregroundStyle(color)
             if plot.points.count <= 40 || isolated.contains(point.id) {
-                PointMark(x: .value("Elapsed time", point.elapsed), y: .value(plot.metric.title, value))
+                PointMark(x: .value(L10n.text("Elapsed time"), point.elapsed), y: .value(plot.metric.title, value))
                     .symbolSize(12)
                     .foregroundStyle(color)
             }
         }
-        if let index = selectedIndex(in: plot), let value = plot.metric.value(in: ride.samples[index]) {
-            PointMark(x: .value("Selected time", elapsed(for: index)),
+        if smoothing == .off, let index = selectedIndex(in: plot), let value = plot.metric.value(in: ride.samples[index]) {
+            PointMark(x: .value(L10n.text("Selected time"), elapsed(for: index)),
                       y: .value(plot.metric.title, chartValue(value, low: low, high: high, comparison: comparison)))
                 .symbolSize(42)
                 .foregroundStyle(color)
@@ -974,21 +1175,10 @@ private struct RecordedRideTrendView: View {
     }
 
     private func selectedIndex(in plot: RecordedRidePlot) -> Int? {
-        guard let selectedSeconds, !plot.timeline.isEmpty else { return nil }
-        // The drawing keeps only a few points per bucket. The cursor searches original readings.
-        var lower = 0
-        var upper = plot.timeline.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if elapsed(for: plot.timeline[middle]) < selectedSeconds { lower = middle + 1 }
-            else { upper = middle }
-        }
-        let candidates = [max(0, lower - 1), min(lower, plot.timeline.count - 1)]
-        let closest = candidates.map { plot.timeline[$0] }.min {
-            abs(elapsed(for: $0) - selectedSeconds) < abs(elapsed(for: $1) - selectedSeconds)
-        }
-        guard let closest, abs(elapsed(for: closest) - selectedSeconds) <= 3 else { return nil }
-        return closest
+        guard let selectedSeconds,
+              let closest = plot.series.nearest(to: selectedSeconds, in: plot.visible),
+              abs(closest.elapsed - selectedSeconds) <= 3 else { return nil }
+        return closest.sampleIndex
     }
 
     private func elapsed(for index: Int) -> TimeInterval {
@@ -1045,7 +1235,7 @@ private struct RecordedRideSamplesView: View {
                     }
                 }
             } header: {
-                Text("Readings \((firstIndex + 1).formatted())–\(endIndex.formatted()) of \(ride.samples.count.formatted())")
+                Text(L10n.format("Readings %@–%@ of %@", (firstIndex + 1).formatted(), endIndex.formatted(), ride.samples.count.formatted()))
             }
         }
         .id(page)
@@ -1071,7 +1261,7 @@ private struct RecordedRideSamplesView: View {
                 .glassButton()
 
                 Spacer(minLength: 8)
-                Text("Page \((page + 1).formatted()) of \(pageCount.formatted())")
+                Text(L10n.format("Page %@ of %@", (page + 1).formatted(), pageCount.formatted()))
                     .font(.footnote.weight(.semibold))
                     .monospacedDigit()
                 Spacer(minLength: 8)
@@ -1090,7 +1280,7 @@ private struct RecordedRideSamplesView: View {
                        in: 0...Double(pageCount - 1), step: 1) {
                     Text("Jump to page")
                 }
-                .accessibilityValue("Page \((page + 1).formatted())")
+                .accessibilityValue(L10n.format("Page %@", (page + 1).formatted()))
             }
         }
         .frame(maxWidth: 680)
@@ -1129,7 +1319,7 @@ private struct RecordedRideSampleView: View {
                     if let power = derived.batteryWatts {
                         LabeledContent("Battery power", value: RecordedRideFormatting.number(power, unit: "W"))
                         if let directionKnown = derived.powerDirectionKnown {
-                            LabeledContent("Power direction", value: directionKnown ? "Known" : "Unavailable")
+                            LabeledContent("Power direction", value: L10n.text(directionKnown ? "Known" : "Unavailable"))
                         }
                     }
                     if let speed = derived.averageSpeedKph {
@@ -1153,7 +1343,8 @@ private struct RecordedRideSampleView: View {
 
 private enum RecordedRideFormatting {
     static func propertyTitle(_ sample: RideTelemetrySample) -> String {
-        Catalog.labels[sample.propertyKey] ?? sample.propertyName ?? "Property \(sample.propertyKey)"
+        let title = Catalog.labels[sample.propertyKey] ?? sample.propertyName
+        return title.map(L10n.text) ?? L10n.format("Property %@", sample.propertyKey)
     }
 
     static func reading(_ sample: RideTelemetrySample) -> String {
@@ -1164,9 +1355,9 @@ private enum RecordedRideFormatting {
     }
 
     static func rawValue(_ sample: RideTelemetrySample) -> String {
-        guard !Catalog.sensitive.contains(sample.propertyKey) else { return "Hidden" }
+        guard !Catalog.sensitive.contains(sample.propertyKey) else { return L10n.text("Hidden") }
         switch sample.value {
-        case .boolean(let value): return value ? "On" : "Off"
+        case .boolean(let value): return L10n.text(value ? "On" : "Off")
         case .integer(let value): return value.formatted()
         case .unsigned(let value): return value.formatted()
         case .decimal(let value): return String(value)
@@ -1181,7 +1372,7 @@ private enum RecordedRideFormatting {
     }
 
     static func duration(_ summary: RideArchiveSummary) -> String {
-        guard let end = summary.endedAt else { return "End time unavailable" }
+        guard let end = summary.endedAt else { return L10n.text("End time unavailable") }
         return elapsed(end.timeIntervalSince(summary.startedAt))
     }
 

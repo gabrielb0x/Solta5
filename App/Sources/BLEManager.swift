@@ -68,11 +68,11 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
         case timeout(String)
         var description: String {
             switch self {
-            case .notConnected: return "the scooter is not connected"
-            case .noCharacteristic(let s): return "missing characteristic 0x\(String(s, radix: 16))"
-            case .connectFailed(let m): return "connect failed: \(m)"
-            case .serviceNotFound: return "FE95 service not found"
-            case .timeout(let what): return "\(what) timed out — is the scooter on and close by?"
+            case .notConnected: return L10n.text("the scooter is not connected")
+            case .noCharacteristic(let s): return L10n.format("missing characteristic 0x%@", String(s, radix: 16))
+            case .connectFailed(let m): return L10n.format("connect failed: %@", L10n.text(m))
+            case .serviceNotFound: return L10n.text("FE95 service not found")
+            case .timeout(let what): return L10n.format("%@ timed out — is the scooter on and close by?", L10n.text(what))
             }
         }
     }

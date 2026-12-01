@@ -93,7 +93,7 @@ struct ScooterAccessory: View {
         .disabled(model.cruiseOn == nil || model.busyKeys.contains(AppModel.cruiseKey))
         .animation(.easeInOut(duration: 0.2), value: on)
         .accessibilityLabel(on ? "Cruise control on" : "Cruise control off")
-        .accessibilityHint("Double-tap to switch it \(on ? "off" : "on").")
+        .accessibilityHint(on ? "Double-tap to turn it off." : "Double-tap to turn it on.")
     }
 
     // MARK: - Text
@@ -107,14 +107,14 @@ struct ScooterAccessory: View {
     private var title: String {
         switch model.phase {
         case .ready:
-            return compact ? batteryText : (profile?.name ?? "Scooter")
+            return compact ? batteryText : (profile?.name ?? L10n.text("Scooter"))
         case .connecting:
-            return "Connecting…"
+            return L10n.text("Connecting…")
         case .login:
-            return "Secure login…"
+            return L10n.text("Secure login…")
         default:
             if let p = profile { return p.name }
-            return model.pendingLtmkHex != nil ? "Key ready" : "Add your scooter"
+            return L10n.text(model.pendingLtmkHex != nil ? "Key ready" : "Add your scooter")
         }
     }
 
@@ -122,21 +122,21 @@ struct ScooterAccessory: View {
         switch model.phase {
         case .ready:
             var parts = [batteryText]
-            if model.cruiseOn == true { parts.append("Cruise on") }
-            if model.isLocked == true { parts.append("Locked") }
+            if model.cruiseOn == true { parts.append(L10n.text("Cruise on")) }
+            if model.isLocked == true { parts.append(L10n.text("Locked")) }
             return parts.joined(separator: " · ")
         case .connecting, .login:
             return profile?.name
         default:
             guard let p = profile else {
-                return model.pendingLtmkHex != nil ? "Switch your scooter on nearby" : "Sign in to Xiaomi to get started"
+                return L10n.text(model.pendingLtmkHex != nil ? "Switch your scooter on nearby" : "Sign in to Xiaomi to get started")
             }
-            if model.nearbyDevice(for: p) != nil { return "Nearby" }
-            if model.phase == .error { return "Couldn't connect — will retry" }
+            if model.nearbyDevice(for: p) != nil { return L10n.text("Nearby") }
+            if model.phase == .error { return L10n.text("Couldn't connect — will retry") }
             if let snap = p.snapshot, let battery = snap.battery {
-                return "Not in range · \(Fmt.percent(battery)) \(Fmt.ago(snap.updated))"
+                return L10n.format("Not in range · %@ %@", Fmt.percent(battery), Fmt.ago(snap.updated))
             }
-            return "Not in range"
+            return L10n.text("Not in range")
         }
     }
 }

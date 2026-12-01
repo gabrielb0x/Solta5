@@ -112,7 +112,7 @@ private struct TotalsCard: View {
 
     private func total(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
+            Text(L10n.text(title)).font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
             Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

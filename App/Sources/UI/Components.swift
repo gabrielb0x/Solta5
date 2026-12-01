@@ -75,7 +75,7 @@ struct BatteryRing: View {
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Battery")
-        .accessibilityValue(level.map { "\(Fmt.whole($0)) percent" } ?? "Unknown")
+        .accessibilityValue(level.map { L10n.format("%@ percent", Fmt.whole($0)) } ?? L10n.text("Unknown"))
     }
 }
 
@@ -87,7 +87,7 @@ struct MetricTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(Theme.dim)
+            Text(L10n.text(title)).font(.caption).foregroundStyle(Theme.dim)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
                     .font(.system(.title3, design: .rounded).weight(.semibold))
@@ -115,7 +115,7 @@ struct Chip: View {
     var body: some View {
         let content = HStack(spacing: 5) {
             if let icon = icon { Image(systemName: icon).font(.caption2) }
-            Text(text).font(.caption).fontWeight(.medium)
+            Text(L10n.text(text)).font(.caption).fontWeight(.medium)
         }
         .padding(.vertical, 6).padding(.horizontal, 12)
 
@@ -139,7 +139,7 @@ struct SectionHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: icon).foregroundStyle(Theme.dim)
-            Text(title).font(.headline)
+            Text(L10n.text(title)).font(.headline)
             Spacer()
         }
     }
@@ -152,10 +152,10 @@ struct GroupTitle: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.weight(.semibold))
+            Text(L10n.text(title)).font(.title3.weight(.semibold))
             Spacer()
             if let detail = detail {
-                Text(detail).font(.footnote).foregroundStyle(Theme.dim)
+                Text(L10n.text(detail)).font(.footnote).foregroundStyle(Theme.dim)
             }
         }
         .padding(.horizontal, 4)
@@ -187,8 +187,8 @@ struct ControlTile: View {
                     if busy { ProgressView().controlSize(.small) }
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold))
-                    Text(isOn.map { $0 ? onText : offText } ?? "—")
+                    Text(L10n.text(title)).font(.subheadline.weight(.semibold))
+                    Text(isOn.map { L10n.text($0 ? onText : offText) } ?? "—")
                         .font(.caption)
                         .foregroundStyle(on ? appearance.accent.color : Theme.dim)
                 }
@@ -202,7 +202,7 @@ struct ControlTile: View {
         .disabled(isOn == nil)
         .animation(.easeInOut(duration: 0.2), value: on)
         .sensoryFeedback(.selection, trigger: on)
-        .accessibilityValue(isOn.map { $0 ? onText : offText } ?? "Unknown")
+        .accessibilityValue(isOn.map { L10n.text($0 ? onText : offText) } ?? L10n.text("Unknown"))
     }
 }
 
@@ -231,7 +231,7 @@ struct ModeSelector: View {
         return Button { onSelect(mode) } label: {
             VStack(spacing: 1) {
                 Text(mode.letter).font(.system(.title3, design: .rounded).weight(.heavy))
-                Text(mode.title).font(.caption2.weight(.semibold))
+                Text(L10n.text(mode.title)).font(.caption2.weight(.semibold))
             }
             .foregroundStyle(selected ? Color.black : Theme.ink)
             .frame(maxWidth: .infinity)
@@ -245,7 +245,7 @@ struct ModeSelector: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .accessibilityLabel("\(mode.title) mode")
+        .accessibilityLabel("\(L10n.text(mode.title)) mode")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -256,6 +256,7 @@ struct RowLabel: View {
     var subtitle: String?
     var icon: String
     var busy = false
+    var localizesTitle = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -264,11 +265,11 @@ struct RowLabel: View {
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(title)
+                    Text(localizesTitle ? L10n.text(title) : title)
                     if busy { ProgressView().controlSize(.mini) }
                 }
                 if let subtitle = subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(Theme.dim)
+                    Text(L10n.text(subtitle)).font(.caption).foregroundStyle(Theme.dim)
                 }
             }
         }
@@ -316,28 +317,28 @@ enum Fmt {
     /// "12" or "12.5" — at most one decimal, none when whole.
     static func num(_ v: Double?, decimals: Int = 1) -> String {
         guard let v = v, v.isFinite else { return "—" }
-        return v.formatted(.number.precision(.fractionLength(0...decimals)))
+        return v.formatted(.number.precision(.fractionLength(0...decimals)).locale(L10n.locale))
     }
 
     static func whole(_ v: Double?) -> String {
         guard let v = v, v.isFinite else { return "—" }
-        return v.formatted(.number.precision(.fractionLength(0)))
+        return v.formatted(.number.precision(.fractionLength(0)).locale(L10n.locale))
     }
 
     static func percent(_ v: Double?) -> String {
         guard let v = v, (0...100).contains(v) else { return "—" }
-        return (v / 100).formatted(.percent.precision(.fractionLength(0)))
+        return (v / 100).formatted(.percent.precision(.fractionLength(0)).locale(L10n.locale))
     }
 
     /// 125 → "2h 05m", 24 → "24 min".
     static func minutes(_ m: Double) -> String {
         let total = Int(m.rounded())
-        if total >= 60 { return "\(total / 60)h \(String(format: "%02d", total % 60))m" }
-        return "\(total) min"
+        if total >= 60 { return L10n.format("%lld h %02lld min", Int64(total / 60), Int64(total % 60)) }
+        return L10n.format("%lld min", Int64(total))
     }
 
     static func ago(_ date: Date) -> String {
-        date.formatted(.relative(presentation: .named))
+        date.formatted(.relative(presentation: .named).locale(L10n.locale))
     }
 
     static func date(_ comps: DateComponents?) -> String? {

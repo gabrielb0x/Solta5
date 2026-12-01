@@ -287,8 +287,8 @@ final class AppModel: ObservableObject {
         if let e = error as? XiaomiCloud.CloudError { return e.description.prefix(1).uppercased() + e.description.dropFirst() }
         if let e = error as? URLError {
             switch e.code {
-            case .notConnectedToInternet, .networkConnectionLost: return "No internet connection."
-            case .timedOut: return "Xiaomi did not answer in time — try again."
+            case .notConnectedToInternet, .networkConnectionLost: return L10n.text("No internet connection.")
+            case .timedOut: return L10n.text("Xiaomi did not answer in time — try again.")
             default: return e.localizedDescription
             }
         }
@@ -400,7 +400,7 @@ final class AppModel: ObservableObject {
         cloudBusy = true; errorText = nil
         do {
             cloudDevices = try await cloud.listDevices()
-            if cloudDevices.isEmpty { errorText = "No devices found on this Xiaomi account." }
+            if cloudDevices.isEmpty { errorText = L10n.text("No devices found on this Xiaomi account.") }
         } catch {
             errorText = describe(error)
         }
@@ -429,7 +429,7 @@ final class AppModel: ObservableObject {
         } catch XiaomiCloud.CloudError.pinRequired {
             // Ask for the Mi Home sharing PIN, then retry with it.
             if pincode != nil {
-                errorText = "That sharing PIN didn't work — check it in Mi Home and try again."
+                errorText = L10n.text("That sharing PIN didn't work — check it in Mi Home and try again.")
             }
             pinRequiredDevice = device
         } catch {
@@ -530,14 +530,14 @@ final class AppModel: ObservableObject {
         } else if pendingLtmkHex != nil {
             await connectNew(device: device)
         } else {
-            errorText = "Sign in to your Xiaomi account (or enter the key manually) so Solta5 can log in to this scooter."
+            errorText = L10n.text("Sign in to your Xiaomi account (or enter the key manually) so Solta5 can log in to this scooter.")
         }
     }
 
     /// Connect to a saved scooter if it is in range.
     func connect(profile: ScooterProfile) async {
         guard let device = nearbyDevice(for: profile) else {
-            errorText = "\(profile.name) isn't in range — switch it on and keep it close."
+            errorText = L10n.format("%@ isn't in range — switch it on and keep it close.", profile.name)
             resumeDiscovery()
             return
         }
@@ -548,11 +548,11 @@ final class AppModel: ObservableObject {
     /// Bind a scanned peripheral to the pending LTMK (new profile) then connect.
     private func connectNew(device: DiscoveredScooter) async {
         guard let hex = pendingLtmkHex, Bytes.fromHex(hex)?.count == 32 else {
-            errorText = "The scooter key is missing or invalid — load it from your account again."
+            errorText = L10n.text("The scooter key is missing or invalid — load it from your account again.")
             return
         }
         let profile = ScooterProfile(id: device.id.uuidString,
-                                     name: pendingDeviceName ?? "My scooter",
+                                     name: pendingDeviceName ?? L10n.text("My scooter"),
                                      ltmkHex: hex, mac: pendingMac ?? device.mac, did: pendingDid)
         await connect(profile: profile, device: device)
     }
@@ -561,7 +561,7 @@ final class AppModel: ObservableObject {
         guard !setupInProgress, phase == .idle || phase == .error else { return }
         if isInBackground, backgroundReconnectID != device.id { return }
         guard let ltmk = Bytes.fromHex(profile.ltmkHex), ltmk.count == 32 else {
-            errorText = "Invalid key for this scooter."; return
+            errorText = L10n.text("Invalid key for this scooter."); return
         }
         setupInProgress = true
         defer {
@@ -592,7 +592,7 @@ final class AppModel: ObservableObject {
         errorText = nil
         notice = nil
         controlMessage = nil
-        setStatus(.connecting, "Connecting to \(profile.name)…")
+        setStatus(.connecting, L10n.format("Connecting to %@…", profile.name))
         let connectionGeneration = generation
         do {
             try await ble.connectAndPrepare(id: device.id)
@@ -605,7 +605,7 @@ final class AppModel: ObservableObject {
             // connection failure (e.g. "Stage A: device public key not received")
             // can be diagnosed from the device.
             t.onLog = { [weak self] msg in Task { @MainActor in self?.addEvent(msg) } }
-            setStatus(.login, "Secure login…")
+            setStatus(.login, L10n.text("Secure login…"))
             let sk = try await LoginFlow.login(t, ltmk32: ltmk)
             guard alive(connectionGeneration) else { return }
             // SINGLE receive is verified in the 0015 firmware. Core Bluetooth may still limit the write to 20 bytes.
@@ -626,7 +626,7 @@ final class AppModel: ObservableObject {
             if pendingLtmkHex == profile.ltmkHex { pendingLtmkHex = nil; pendingDeviceName = nil; pendingMac = nil; pendingDid = nil }
             lastAuthenticatedPeripheralID = device.id
             autoConnectAttempts[device.id] = nil
-            setStatus(.ready, "Connected")
+            setStatus(.ready, L10n.text("Connected"))
             rideArchive.setLinkReady(recordingPeripheralID == device.id)
             addEvent("Connected to \(profile.name)")
             startPolling(client)
@@ -636,7 +636,7 @@ final class AppModel: ObservableObject {
             spec = nil
             let message: String
             if let loginError = error as? LoginFlow.LoginError, case .rejected = loginError {
-                message = "The scooter refused the key. Load it again from your Xiaomi account."
+                message = L10n.text("The scooter refused the key. Load it again from your Xiaomi account.")
             } else {
                 message = "\(error)".prefix(1).uppercased() + "\(error)".dropFirst()
             }
@@ -684,7 +684,8 @@ final class AppModel: ObservableObject {
         guard [.connecting, .login, .ready].contains(phase), id.uuidString == currentProfile?.id else { return }
         tearDownSession()
         setStatus(.idle, "")
-        notice = "Connection to \(currentProfile?.name ?? "the scooter") lost — reconnecting when it's back in range."
+        notice = L10n.format("Connection to %@ lost — reconnecting when it's back in range.",
+                             currentProfile?.name ?? L10n.text("the scooter"))
         addEvent("Connection lost")
         resumeDiscovery()
         requestBackgroundReconnect()
@@ -1181,9 +1182,9 @@ final class AppModel: ObservableObject {
         guard parts.count == 2 else { return }
         busyKeys.insert(key)
         defer { finishControl(spec, key: key) }
-        let label = Catalog.labels[key] ?? key
+        let label = L10n.text(Catalog.labels[key] ?? key)
         guard let valBytes = Catalog.encode(value, tcode: typeCode) else {
-            controlMessage = "Solta5 can't change \(label.lowercased()) (unsupported value type)."
+            controlMessage = L10n.format("Solta5 can't change %@ (unsupported value type).", label.lowercased())
             return
         }
         do {
@@ -1196,14 +1197,14 @@ final class AppModel: ObservableObject {
                     pendingReadbacks[key] = (ProcessInfo.processInfo.systemUptime + 0.25, key == "3.5")
                 }
             } else {
-                let why = res.status.map { "status \($0)" } ?? "no answer"
+                let why = res.status.map { L10n.format("status %lld", Int64($0)) } ?? L10n.text("no answer")
                 addEvent("\(label) → \(value): refused (\(why))")
-                controlMessage = "The scooter refused to change \(label.lowercased()) (\(why))."
+                controlMessage = L10n.format("The scooter refused to change %@ (%@).", label.lowercased(), why)
             }
         } catch {
             guard spec === self.spec, !Task.isCancelled else { return }
             addEvent("\(label): error \(error)")
-            controlMessage = "Could not change \(label.lowercased()): \(error)"
+            controlMessage = L10n.format("Could not change %@: %@", label.lowercased(), String(describing: error))
         }
     }
 

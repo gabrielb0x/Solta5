@@ -103,7 +103,7 @@ struct MonoToggleStyle: ToggleStyle {
             .onTapGesture { if isEnabled { configuration.isOn.toggle() } }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityValue(configuration.isOn ? "On" : "Off")
+.accessibilityValue(L10n.text(configuration.isOn ? "On" : "Off"))
             .accessibilityAction { if isEnabled { configuration.isOn.toggle() } }
         }
     }

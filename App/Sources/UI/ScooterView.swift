@@ -142,7 +142,7 @@ private struct SettingChoice: View {
             RowLabel(title: title, subtitle: subtitle, icon: icon, busy: model.busyKeys.contains(key))
             Picker(title, selection: Binding(get: { model.intValue(key) ?? -1 }, set: { model.set(key, to: $0) })) {
                 ForEach(options.indices, id: \.self) { i in
-                    Text(options[i].label).tag(options[i].value)
+                    Text(L10n.text(options[i].label)).tag(options[i].value)
                 }
             }
             .pickerStyle(.segmented)
@@ -256,7 +256,9 @@ private struct OfflineSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.phase == .connecting || model.phase == .login ? "Connecting…" : "Not connected")
                     .font(.headline)
-                Text("Settings can be changed while Solta5 is connected to the scooter. Switch it on nearby\(model.autoConnect ? " — it connects by itself." : ", then tap Connect.")")
+                Text(model.autoConnect
+                     ? "Switch on the scooter nearby to connect automatically."
+                     : "Switch on the scooter nearby, then tap Connect.")
                     .font(.footnote)
                     .foregroundStyle(Theme.dim)
             }
@@ -285,7 +287,7 @@ private struct BatterySection: View {
                 LabeledContent("Health", value: Fmt.percent(model.num("3.12")))
                 LabeledContent("Charge cycles", value: Fmt.whole(model.num("3.11")))
                 LabeledContent("Temperature", value: model.num("3.2").map { "\(Fmt.whole($0)) °C" } ?? "—")
-                LabeledContent("Charging", value: (model.num("3.10") ?? 0) != 0 ? "Yes" : "No")
+                LabeledContent("Charging", value: L10n.text((model.num("3.10") ?? 0) != 0 ? "Yes" : "No"))
                 LiveVoltageRow(live: model.liveTelemetry)
                 if let info = Catalog.batteryInfo(model.properties["4.7"]?.raw) {
                     LabeledContent("Energy delivered", value: "\(Fmt.num(info.energyKWh, decimals: 2)) kWh")
@@ -293,7 +295,7 @@ private struct BatterySection: View {
                     LabeledContent("Deep discharges", value: "\(info.deepDischarges)")
                 }
                 if let ext = Catalog.batteryExtremes(model.properties["4.8"]?.raw) {
-                    LabeledContent("Extreme temperature", value: Fmt.date(ext.extremeTemperatureAt) ?? "Never")
+                    LabeledContent("Extreme temperature", value: Fmt.date(ext.extremeTemperatureAt) ?? L10n.text("Never"))
                     if ext.chargingSeconds > 0 {
                         LabeledContent("Total charge time", value: Fmt.minutes(Double(ext.chargingSeconds) / 60))
                     }
@@ -365,10 +367,10 @@ struct AllValuesView: View {
     var body: some View {
         List(sorted, id: \.key) { prop in
             LabeledContent {
-                Text(prop.text).multilineTextAlignment(.trailing)
+                Text(L10n.text(prop.text)).multilineTextAlignment(.trailing)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(prop.label)
+                    Text(L10n.text(prop.label))
                     Text(prop.key).font(.caption2.monospaced()).foregroundStyle(Theme.dim)
                 }
             }

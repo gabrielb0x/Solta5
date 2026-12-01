@@ -26,7 +26,7 @@ struct PinEntrySheet: View {
             }
             .padding(20)
             .background(Theme.background)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(L10n.text(title)).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { focused = true }
         }

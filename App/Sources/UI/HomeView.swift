@@ -162,7 +162,7 @@ struct FaultBanner: View {
     let code: Int
 
     var body: some View {
-        let what = Catalog.faultLabels[code] ?? "unknown fault"
+        let what = L10n.text(Catalog.faultLabels[code] ?? "unknown fault")
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").font(.title3)
             VStack(alignment: .leading, spacing: 2) {
@@ -204,7 +204,7 @@ struct CruiseCard: View {
                 if busy {
                     ProgressView()
                 } else {
-                    Text(on == nil ? "—" : (active ? "ON" : "OFF"))
+                    Text(on == nil ? "—" : L10n.text(active ? "On" : "Off"))
                         .font(.system(.subheadline, design: .rounded).weight(.heavy))
                         .padding(.vertical, 7).padding(.horizontal, 12)
                         .background(Capsule().fill(active ? appearance.accent.color : Theme.faint))
@@ -220,15 +220,15 @@ struct CruiseCard: View {
         .disabled(on == nil)
         .animation(.easeInOut(duration: 0.25), value: active)
         .sensoryFeedback(.selection, trigger: active)
-        .accessibilityValue(on == nil ? "Unknown" : (active ? "On" : "Off"))
+        .accessibilityValue(L10n.text(on == nil ? "Unknown" : (active ? "On" : "Off")))
     }
 
     private func subtitle(on: Bool?) -> String {
-        let auto = model.autoCruise ? " Turns on by itself when you connect." : ""
+        let auto = model.autoCruise ? " " + L10n.text("Turns on by itself when you connect.") : ""
         switch on {
-        case true?: return "Hold the throttle steady a few seconds to lock your speed." + auto
-        case false?: return "Tap to turn it on." + auto
-        default: return "Reading the scooter…"
+        case true?: return L10n.text("Hold the throttle steady a few seconds to lock your speed.") + auto
+        case false?: return L10n.text("Tap to turn it on.") + auto
+        default: return L10n.text("Reading the scooter…")
         }
     }
 }
@@ -328,7 +328,7 @@ private struct ScooterStatusCard: View {
                     .background(Theme.faint, in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
                     Text(profile.name).font(.title3.weight(.semibold)).lineLimit(1)
-                    Text(stateText(nearby: nearby != nil, busy: busy))
+                    Text(L10n.text(stateText(nearby: nearby != nil, busy: busy)))
                         .font(.footnote)
                         .foregroundStyle(Theme.dim)
                 }
@@ -378,7 +378,7 @@ private struct ScooterStatusCard: View {
 
     private func snapshotItem(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(Theme.dim)
+            Text(L10n.text(title)).font(.caption2).foregroundStyle(Theme.dim)
             Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -428,7 +428,7 @@ struct NearbySection: View {
     }
 
     private func hint(_ text: String, color: Color) -> some View {
-        Text(text).font(.footnote).foregroundStyle(color).padding(.vertical, 4)
+        Text(L10n.text(text)).font(.footnote).foregroundStyle(color).padding(.vertical, 4)
     }
 
     private func row(_ dev: DiscoveredScooter) -> some View {
@@ -453,12 +453,12 @@ struct NearbySection: View {
     private func subtitle(_ d: DiscoveredScooter) -> String {
         var parts = [String]()
         if model.profile(for: d) != nil {
-            parts.append("Saved")
+            parts.append(L10n.text("Saved"))
         } else if model.isPendingKeyTarget(d) {
-            parts.append("Yours (from account)")
+            parts.append(L10n.text("Yours (from account)"))
         }
         if let mac = d.mac { parts.append(mac) }
-        if parts.isEmpty { parts.append(d.isScooter5Pro ? "Scooter 5 Pro" : "Xiaomi device") }
+        if parts.isEmpty { parts.append(d.isScooter5Pro ? "Scooter 5 Pro" : L10n.text("Xiaomi device")) }
         return parts.joined(separator: " · ")
     }
 }
@@ -532,7 +532,7 @@ private struct OnboardingSection: View {
                 }
             }
             .frame(width: 26, height: 26)
-            Text(text).font(.subheadline)
+            Text(L10n.text(text)).font(.subheadline)
         }
     }
 }

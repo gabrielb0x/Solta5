@@ -1,9 +1,11 @@
 import Solta5Core
 import SwiftUI
+import UIKit
 
 /// Settings tab: how Solta5 behaves, the Xiaomi account, saved scooters, diagnostics.
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.openURL) private var openURL
     @State private var showLogin = false
     @State private var showManual = false
     @State private var showSetPin = false
@@ -23,6 +25,11 @@ struct SettingsView: View {
                         AppearanceSettingsView()
                     } label: {
                         RowLabel(title: "Appearance & Display", icon: "paintpalette")
+                    }
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        RowLabel(title: "App language", subtitle: "Choose English or French in iOS Settings.", icon: "globe")
                     }
                 }
                 connectionSection
@@ -133,7 +140,7 @@ struct SettingsView: View {
         Section {
             ForEach(model.profiles) { p in
                 HStack {
-                    RowLabel(title: p.name, subtitle: subtitle(p), icon: "scooter")
+                    RowLabel(title: p.name, subtitle: subtitle(p), icon: "scooter", localizesTitle: false)
                     Spacer()
                     if model.phase == .ready && model.currentProfile?.id == p.id {
                         Text("Connected").font(.caption).foregroundStyle(Theme.dim)
@@ -205,7 +212,7 @@ struct SettingsView: View {
     private func subtitle(_ p: ScooterProfile) -> String? {
         var parts = [String]()
         if let mac = p.mac { parts.append(mac) }
-        if let snap = p.snapshot { parts.append("seen \(Fmt.ago(snap.updated))") }
+        if let snap = p.snapshot { parts.append(L10n.format("seen %@", Fmt.ago(snap.updated))) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

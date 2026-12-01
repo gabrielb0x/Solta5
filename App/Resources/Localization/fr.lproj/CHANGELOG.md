@@ -1,0 +1,85 @@
+# Nouveautés
+
+## [2.0.0] — 2026-12-01
+
+### Graphiques et langue
+
+- Zoomez sur les courbes d’un trajet, puis parcourez sa chronologie. Le graphique des performances en direct peut aussi afficher un intervalle plus court.
+- Choisissez un lissage désactivé, léger ou fort. Le curseur affiche les valeurs d’origine et les coupures restent visibles.
+- Solta5 est disponible en français et en anglais. La langue de l’application se règle dans les réglages iOS.
+
+## [1.10.0] — 2026-12-01
+
+### Analyse des trajets
+
+- Consultez un résumé des mesures disponibles et comparez plusieurs courbes sur la même chronologie.
+- Exportez vos mesures horodatées en CSV et JSON Lines dans un ZIP contenant aussi un manifeste et un guide.
+- Supprimez un trajet enregistré après confirmation.
+
+### Bluetooth
+
+- La lecture en arrière-plan est activée par défaut pour la trottinette connectée, même hors enregistrement. L’application continue à traiter les événements Bluetooth transmis par iOS, y compris lorsque l’écran est verrouillé.
+
+## [1.9.0] — 2026-12-01
+
+### Apparence
+
+- Choisissez une couleur d’accent sRVB, le style et l’intensité du Liquid Glass et l’ordre des onglets. Les boutons du tableau de bord utilisent les composants natifs et les libellés s’adaptent pour rester lisibles.
+
+### Enregistrement
+
+- Enregistrez un trajet depuis l’onglet **Trajets**. Retrouvez hors ligne les graphiques et toutes les mesures reçues.
+- En arrière-plan, les mesures continuent d’être enregistrées lorsque iOS transmet les événements Bluetooth. Une reconnexion à la même trottinette peut reprendre l’enregistrement.
+- Les mesures complètes restent consultables après une interruption. Le graphique laisse des coupures là où les données manquent.
+
+## [1.8.0] — 2026-11-29
+
+- L’onglet **Performances** affiche la puissance batterie, la vitesse moyenne et une estimation de l’échauffement moteur. Le graphique couvre les deux dernières minutes et garde les pics de la session après la déconnexion.
+- Les notes de version sont consultables hors ligne. Le bouton de déconnexion utilise le rouge pour le texte et l’icône.
+- Les lectures Bluetooth prioritaires s’intercalent entre les commandes. Une notification plus ancienne ne remplace plus une mesure récente.
+
+## [1.7.0] — 2026-11-27
+
+- Le tableau de bord affiche le pourcentage de batterie transmis par la trottinette, ainsi que la puissance, la tension et le courant corrigés. Le modèle estime les pertes thermiques et la hausse de température.
+- Les principales mesures se mettent à jour indépendamment et signalent les données trop anciennes. Les notifications Bluetooth accélèrent l’actualisation.
+- Quatorze réglages d’apparence permettent de personnaliser le tableau de bord et la navigation. L’aperçu reflète les choix immédiatement.
+
+## [1.6.0] — 2026-10-22
+
+- Le mode X réservé est disponible depuis l’accueil et le mode conduite.
+- La trottinette détermine si elle accepte les changements de réglage en cours de trajet.
+
+## [1.5.1] — 2026-10-22
+
+- L’authentification Bluetooth retrouve un échange plus fiable. Les étapes sont visibles dans **Réglages → Diagnostics → Activité**.
+
+## [1.5.0] — 2026-10-22
+
+- Ajout des informations de la puce Bluetooth, de la version des micrologiciels, du calcul d’autonomie, de la capacité de la batterie et de la durée totale de charge.
+- Les options développeur ajoutent des protocoles de diagnostic et des réglages expérimentaux avec confirmation.
+
+## [1.4.0] — 2026-10-22
+
+- Les interrupteurs utilisent le Liquid Glass. Les outils développeur incluent un explorateur de propriétés.
+- L’authentification avance dès que la réponse attendue arrive, ce qui réduit le délai de connexion.
+
+## [1.3.0] — 2026-10-18
+
+- Nouveau tableau de bord et nouvelle barre d’onglets Liquid Glass, avec l’état de la trottinette à portée de main.
+- L’onglet **Trottinette** regroupe les réglages, les informations de batterie et les données de l’appareil. L’onglet **Trajets** garde le dernier journal disponible hors ligne.
+- L’assistant de première connexion guide l’ajout d’une trottinette. Les vitesses et les distances s’affichent dans l’unité choisie.
+
+## [1.2.0] — 2026-10-18
+
+- Les trottinettes partagées protégées par un code PIN Mi Home peuvent être ajoutées depuis l’application.
+- Les réglages sont accessibles depuis la barre d’onglets Liquid Glass.
+
+## [1.1.0] — 2026-10-18
+
+- Amélioration de la connexion Xiaomi par mot de passe, du CAPTCHA et de la vérification d’identité par SMS ou e-mail.
+- Ajout de la connexion automatique, du régulateur, du feu arrière et du verrouillage depuis le tableau de bord.
+- Le journal de connexion et les délais Bluetooth facilitent le diagnostic.
+
+## [1.0.0] — 2026-10-17
+
+- Première version iOS de Solta5 pour Xiaomi Scooter 5 Pro. Connexion au compte Xiaomi, affichage de la télémétrie Bluetooth, commandes principales et mode conduite plein écran.

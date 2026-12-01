@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.0] — 2026-12-01
+
+### Charts and language
+
+- Zoom into a recorded ride and move across its timeline. The live Performance chart can also show shorter windows.
+- Choose Off, Light or Strong chart smoothing. The cursor still shows original values, and the chart preserves gaps in the data.
+- Solta5 is available in English and French. Change the app language in iOS Settings.
+
 ## [1.10.0] — 2026-12-01
 
 ### Ride review

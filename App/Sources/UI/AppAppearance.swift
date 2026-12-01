@@ -11,7 +11,7 @@ struct AppAppearance: Codable, Equatable {
             case white, glacier, mint, amber, rose
 
             var id: Self { self }
-            var title: String { rawValue.capitalized }
+            var title: String { L10n.text(rawValue.capitalized) }
 
             var rgb: RGB {
                 switch self {
@@ -93,7 +93,7 @@ struct AppAppearance: Codable, Equatable {
         case midnight, black, graphite
 
         var id: Self { self }
-        var title: String { rawValue.capitalized }
+        var title: String { L10n.text(rawValue.capitalized) }
         var highlight: Color? {
             switch self {
             case .midnight: Color(red: 0.12, green: 0.17, blue: 0.22)
@@ -107,7 +107,7 @@ struct AppAppearance: Codable, Equatable {
         case frosted, clear, tinted
 
         var id: Self { self }
-        var title: String { rawValue.capitalized }
+        var title: String { L10n.text(rawValue.capitalized) }
 
         func effect(tint: Color) -> Glass {
             switch self {
@@ -122,7 +122,7 @@ struct AppAppearance: Codable, Equatable {
         case home, scooter, performance, trips, settings
 
         var id: Self { self }
-        var title: String { rawValue.capitalized }
+        var title: String { L10n.text(rawValue.capitalized) }
 
         var icon: String {
             switch self {
@@ -149,7 +149,7 @@ struct AppAppearance: Codable, Equatable {
         case ring, compact
 
         var id: Self { self }
-        var title: String { rawValue.capitalized }
+        var title: String { L10n.text(rawValue.capitalized) }
     }
 
     enum SpeedPrecision: String, Codable, CaseIterable, Identifiable {
@@ -158,9 +158,9 @@ struct AppAppearance: Codable, Equatable {
         var id: Self { self }
         var title: String {
             switch self {
-            case .automatic: "Automatic"
-            case .whole: "Whole number"
-            case .decimal: "One decimal"
+            case .automatic: L10n.text("Automatic")
+            case .whole: L10n.text("Whole number")
+            case .decimal: L10n.text("One decimal")
             }
         }
 
@@ -169,7 +169,7 @@ struct AppAppearance: Codable, Equatable {
             return switch self {
             case .automatic: ride ? Fmt.whole(value) : Fmt.num(value)
             case .whole: Fmt.whole(value)
-            case .decimal: value.formatted(.number.precision(.fractionLength(1)))
+            case .decimal: value.formatted(.number.precision(.fractionLength(1)).locale(L10n.locale))
             }
         }
     }

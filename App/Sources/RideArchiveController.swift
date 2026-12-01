@@ -295,7 +295,7 @@ final class RideArchiveController: ObservableObject {
         linkReady = false
     }
 
-    private func displayError(_ error: Error) { errorMessage = error.localizedDescription }
+    private func displayError(_ error: Error) { errorMessage = L10n.text(error.localizedDescription) }
 
     private func handleWriteFailure(_ error: Error) {
         linkReady = false

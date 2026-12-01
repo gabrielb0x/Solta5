@@ -169,8 +169,8 @@ struct LoginSheet: View {
 
     @ViewBuilder
     private func statusLine(_ v: VerificationState) -> some View {
-        let via = v.method == .phone ? "SMS" : "email"
-        let dest = v.challenge.destinations[v.method].map { " to \($0)" } ?? ""
+        let via = v.method == .phone ? "SMS" : L10n.text("email")
+        let dest = v.challenge.destinations[v.method].map { L10n.format(" to %@", $0) } ?? ""
         switch v.status {
         case .sending:
             HStack(spacing: 10) {
@@ -178,7 +178,8 @@ struct LoginSheet: View {
                 Text("Asking Xiaomi to send a code by \(via)…").font(.footnote).foregroundStyle(Theme.dim)
             }
         case .sent:
-            Label("Xiaomi sent a code by \(via)\(dest). It can take a minute to arrive\(v.method == .email ? " — check your spam folder too" : "").",
+            let spamHint = v.method == .email ? L10n.text(" — check your spam folder too") : ""
+            Label("Xiaomi sent a code by \(via)\(dest). It can take a minute to arrive\(spamHint).",
                   systemImage: v.method == .phone ? "message.fill" : "envelope.fill")
                 .font(.footnote)
         case .captcha(let image):

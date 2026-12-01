@@ -67,7 +67,10 @@ private struct PerformanceSessionView: View {
     let openHome: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.appAppearance) private var appearance
+    @AppStorage(ChartSmoothingLevel.preferenceKey) private var smoothing: ChartSmoothingLevel = .off
     @State private var metric: TrendMetric = .power
+    @State private var window: TrendWindow = .all
+    @State private var historyStart: Double?
     @State private var selectedSeconds: Double?
 
     var body: some View {
@@ -83,7 +86,18 @@ private struct PerformanceSessionView: View {
             }
         }
         .onChange(of: phase) { _, newPhase in
-            if newPhase == .ready { selectedSeconds = nil }
+            if newPhase == .ready { showLatest() }
+        }
+        .onChange(of: window) { previous, next in
+            guard let length = next.length else {
+                historyStart = nil
+                return
+            }
+            if let selectedSeconds {
+                historyStart = selectedSeconds - length / 2
+            } else if let historyStart, let previousLength = previous.length {
+                self.historyStart = historyStart + (previousLength - length) / 2
+            }
         }
     }
 
@@ -93,7 +107,7 @@ private struct PerformanceSessionView: View {
             HStack(alignment: .top, spacing: 12) {
                 ProgressView()
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(phase == .ready ? "Collecting readings" : "Connecting to scooter")
+                    Text(phase == .ready ? L10n.text("Collecting readings") : L10n.text("Connecting to scooter"))
                         .font(.headline)
                     Text("The trend appears as readings arrive.")
                         .font(.footnote)
@@ -122,7 +136,7 @@ private struct PerformanceSessionView: View {
                 Text("Recent trend")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Text(phase == .ready ? "This connection" : "Last connection")
+                Text(phase == .ready ? L10n.text("This connection") : L10n.text("Last connection"))
                     .font(.footnote)
                     .foregroundStyle(Theme.dim)
             }
@@ -139,10 +153,11 @@ private struct PerformanceSessionView: View {
             } else if let first = samples.first, let last = samples.last {
                 let timeDomain = first.elapsedSeconds...max(last.elapsedSeconds, first.elapsedSeconds + 10)
                 let selected = selectedPoint(in: points)
-                chart(points, selected: selected, timeDomain: timeDomain)
+                trendControls
+                chartViewport(points, selected: selected, timeDomain: timeDomain)
                 if let point = selected ?? points.last {
                     HStack {
-                        Text(selected.map { "At \(elapsedText($0.elapsedSeconds))" } ?? "Latest sample")
+                        Text(selected.map { L10n.format("At %@", elapsedText($0.elapsedSeconds)) } ?? L10n.text("Latest sample"))
                             .foregroundStyle(Theme.dim)
                         Spacer(minLength: 8)
                         Text("\(formatted(point.value)) \(unit)")
@@ -170,35 +185,120 @@ private struct PerformanceSessionView: View {
         .onChange(of: metric) { _, _ in selectedSeconds = nil }
     }
 
+    private var trendControls: some View {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 16))
+        return layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Chart smoothing").font(.caption).foregroundStyle(Theme.dim).accessibilityHidden(true)
+                Picker("Chart smoothing", selection: $smoothing) {
+                    ForEach(ChartSmoothingLevel.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Chart window").font(.caption).foregroundStyle(Theme.dim).accessibilityHidden(true)
+                Picker("Chart window", selection: $window) {
+                    ForEach(TrendWindow.allCases) { window in
+                        Text(window.title).tag(window)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func chartViewport(_ points: [TrendPoint], selected: TrendPoint?, timeDomain: ClosedRange<Double>) -> some View {
+        if let length = window.length, timeDomain.upperBound - timeDomain.lowerBound > length {
+            chart(points, selected: selected, timeDomain: timeDomain)
+                .chartScrollableAxes(.horizontal)
+                .chartXVisibleDomain(length: length)
+                .chartScrollPosition(x: scrollPosition(in: timeDomain, length: length))
+                .chartGesture { proxy in
+                    SpatialTapGesture().onEnded { value in proxy.selectXValue(at: value.location.x) }
+                }
+            HStack {
+                Text("Swipe to browse earlier readings.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.dim)
+                Spacer(minLength: 8)
+                Button("Latest", action: showLatest)
+                    .glassButton()
+                    .disabled(historyStart == nil && selectedSeconds == nil)
+                    .accessibilityLabel("Show latest readings")
+            }
+        } else {
+            chart(points, selected: selected, timeDomain: timeDomain)
+        }
+    }
+
+    private func scrollPosition(in domain: ClosedRange<Double>, length: Double) -> Binding<Double> {
+        let latestStart = domain.upperBound - length
+        let safeStart = domain.lowerBound...latestStart
+        func clamp(_ position: Double) -> Double {
+            min(safeStart.upperBound, max(safeStart.lowerBound, position))
+        }
+        return Binding {
+            clamp(self.historyStart ?? latestStart)
+        } set: { position in
+            guard position.isFinite else { return }
+            let start = clamp(position)
+            // A nil offset follows the newest reading. Scrolling away pins an absolute time.
+            guard abs(start - clamp(self.historyStart ?? latestStart)) > 0.05 else { return }
+            self.historyStart = latestStart - start <= 0.25 ? nil : start
+            if let selectedSeconds = self.selectedSeconds, !(start...(start + length)).contains(selectedSeconds) {
+                self.selectedSeconds = nil
+            }
+        }
+    }
+
+    private func showLatest() {
+        historyStart = nil
+        selectedSeconds = nil
+    }
+
     private func chart(
         _ points: [TrendPoint], selected: TrendPoint?, timeDomain: ClosedRange<Double>
     ) -> some View {
         let upperBound = max(metric.minimumScale, (points.map(\.value).max() ?? 0) * 1.08)
+        let description = metric.description
+        let elapsed = L10n.text("Elapsed seconds")
+        let segment = L10n.text("Segment")
+        let selectedTime = L10n.text("Selected time")
+        let line = smoothedLine(points)
         return Chart {
-            ForEach(points) { point in
+            ForEach(line) { point in
                 LineMark(
-                    x: .value("Elapsed seconds", point.elapsedSeconds),
-                    y: .value(metric.description, point.value),
-                    series: .value("Segment", point.segment)
+                    x: .value(elapsed, point.elapsedSeconds),
+                    y: .value(description, point.value),
+                    series: .value(segment, point.segment)
                 )
                 .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
                 .foregroundStyle(appearance.accent.color)
+            }
+            ForEach(points) { point in
                 PointMark(
-                    x: .value("Elapsed seconds", point.elapsedSeconds),
-                    y: .value(metric.description, point.value)
+                    x: .value(elapsed, point.elapsedSeconds),
+                    y: .value(description, point.value)
                 )
                 .symbolSize(8)
-                .foregroundStyle(appearance.accent.color)
+                .foregroundStyle(appearance.accent.color.opacity(smoothing == .off ? 1 : 0.3))
                 .accessibilityHidden(true)
             }
             if let selected {
-                RuleMark(x: .value("Selected time", selected.elapsedSeconds))
+                RuleMark(x: .value(selectedTime, selected.elapsedSeconds))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .foregroundStyle(Theme.dim)
                     .accessibilityHidden(true)
                 PointMark(
-                    x: .value("Selected time", selected.elapsedSeconds),
-                    y: .value(metric.description, selected.value)
+                    x: .value(selectedTime, selected.elapsedSeconds),
+                    y: .value(description, selected.value)
                 )
                 .symbolSize(42)
                 .foregroundStyle(appearance.accent.color)
@@ -225,7 +325,17 @@ private struct PerformanceSessionView: View {
             }
         }
         .frame(height: dynamicType.isAccessibilitySize ? 204 : 160)
-        .accessibilityLabel("\(metric.description) over the connection, in \(metric.unit(speedUnit: speedUnit))")
+        .accessibilityLabel(L10n.format("%@ over the connection, in %@", description, metric.unit(speedUnit: speedUnit)))
+    }
+
+    private func smoothedLine(_ points: [TrendPoint]) -> [TrendPoint] {
+        guard smoothing != .off else { return points }
+        let width = smoothing.window
+        let samples = points.map { ChartSmoothing.Point(time: $0.elapsedSeconds, value: $0.value, segment: $0.segment) }
+        let values = ChartSmoothing.values(for: samples, window: width, maximumGap: 3, mode: .causal)
+        return zip(points, values).map { point, value in
+            TrendPoint(elapsedSeconds: point.elapsedSeconds, value: value ?? point.value, segment: point.segment)
+        }
     }
 
     private func peaks(for snapshot: PerformanceSnapshot) -> some View {
@@ -237,15 +347,15 @@ private struct PerformanceSessionView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             layout {
-                MetricTile(title: "Battery power", value: Fmt.whole(snapshot.peakBatteryWatts), unit: "W")
+                MetricTile(title: L10n.text("Battery power"), value: Fmt.whole(snapshot.peakBatteryWatts), unit: "W")
                 MetricTile(
-                    title: "Average speed",
+                    title: L10n.text("Average speed"),
                     value: appearance.speedPrecision.format(
                         snapshot.peakAverageSpeedKph.map { $0 * speedMultiplier }, ride: false
                     ),
                     unit: speedUnit
                 )
-                MetricTile(title: "Est. temp. rise", value: Fmt.num(snapshot.peakTemperatureRiseCelsius), unit: "°C")
+                MetricTile(title: L10n.text("Est. temp. rise"), value: Fmt.num(snapshot.peakTemperatureRiseCelsius), unit: "°C")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,27 +410,50 @@ private struct TrendPoint: Identifiable {
     var id: Double { elapsedSeconds }
 }
 
+private enum TrendWindow: CaseIterable, Hashable, Identifiable {
+    case all, minute, halfMinute, tenSeconds
+
+    var id: Self { self }
+    var title: LocalizedStringKey {
+        switch self {
+        case .all: "All"
+        case .minute: "1 min"
+        case .halfMinute: "30 s"
+        case .tenSeconds: "10 s"
+        }
+    }
+
+    var length: Double? {
+        switch self {
+        case .all: nil
+        case .minute: 60
+        case .halfMinute: 30
+        case .tenSeconds: 10
+        }
+    }
+}
+
 private enum TrendMetric: String, CaseIterable, Identifiable {
     case power = "Power"
     case speed = "Speed"
     case heating = "Heating"
 
     var id: Self { self }
-    var title: String { rawValue }
+    var title: String { L10n.text(rawValue) }
 
     var description: String {
         switch self {
-        case .power: "Battery power magnitude"
-        case .speed: "Average speed"
-        case .heating: "Estimated temperature rise"
+        case .power: L10n.text("Battery power magnitude")
+        case .speed: L10n.text("Average speed")
+        case .heating: L10n.text("Estimated temperature rise")
         }
     }
 
     var caption: String {
         switch self {
-        case .power: "Electrical power at the battery, shown as a magnitude."
-        case .speed: "The scooter estimates average speed from distance and time."
-        case .heating: "Estimated increase above the model’s temperature baseline."
+        case .power: L10n.text("Electrical power at the battery, shown as a magnitude.")
+        case .speed: L10n.text("The scooter estimates average speed from distance and time.")
+        case .heating: L10n.text("Estimated increase above the model’s temperature baseline.")
         }
     }
 

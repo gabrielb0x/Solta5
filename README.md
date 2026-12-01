@@ -39,6 +39,9 @@ safe controls.
 - **Performance**: inspect live readings, session peaks and the last two minutes
   of battery power, average speed and estimated motor heating. The last session
   stays visible until the next connection while the app is open.
+- **Language**: Solta5 follows the iPhone's preferred language for English and
+  French. Open **Settings → App language** in Solta5 to reach the system
+  language preference.
 - **Ride mode**: full-screen speed with priority Bluetooth reads, live battery
   power, estimated motor heating, hold-to-lock, and a screen that stays awake.
 - **Changelog**: read the bundled release history under Settings → About.
@@ -48,8 +51,10 @@ safe controls.
 Start a local recording from **Trips** while the scooter is connected. Stop
 and save it when you finish. Open a saved ride offline to review its summary,
 compare up to three metrics on one timeline and browse the timestamped, typed
-readings. The comparison scales each curve independently and shows the measured
-units under the shared cursor. Use the ride's action menu to export a ZIP with
+readings. Zoom and pan to a specific interval, or select a shorter window in
+the live Performance chart. The comparison scales each curve independently.
+You can smooth either chart lightly or strongly. The cursor and export keep
+the original values. Use the ride's action menu to export a ZIP with
 CSV, JSON Lines, a manifest and a data guide, or to delete the ride after
 confirming.
 
