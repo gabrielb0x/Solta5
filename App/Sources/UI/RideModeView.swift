@@ -101,29 +101,24 @@ struct RideModeView: View {
     /// Speed mode — tappable here too, so it can be switched mid-ride.
     private var modeStrip: some View {
         let current = model.intValue(AppModel.modeKey)
-        return HStack(spacing: 18) {
-            ForEach(RidingMode.allCases) { mode in
-                let selected = current == mode.rawValue
-                Button { model.set(AppModel.modeKey, to: mode.rawValue) } label: {
-                    Text(mode.letter)
-                        .font(.system(.title3, design: .rounded).weight(.heavy))
-                        .foregroundStyle(selected ? appearance.accent.inkOnColor : Theme.dim)
-                        .frame(width: 40, height: 40)
-                        .background {
-                            if selected {
-                                Circle().fill(appearance.accent.fillColor)
-                                    .overlay { Circle().strokeBorder(appearance.accent.color.opacity(0.45)) }
-                            }
-                        }
-                        .contentShape(Circle())
+        return GlassEffectContainer(spacing: 0) {
+            HStack(spacing: 12) {
+                ForEach(RidingMode.allCases) { mode in
+                    let selected = current == mode.rawValue
+                    Button { model.set(AppModel.modeKey, to: mode.rawValue) } label: {
+                        Text(mode.letter)
+                            .font(.system(.title3, design: .rounded).weight(.heavy))
+                            .foregroundStyle(selected ? appearance.accent.color : Theme.dim)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .appGlass(in: Circle(), interactive: true, accented: selected)
+                    .accessibilityLabel("\(mode.title) mode")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(mode.title) mode")
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(4)
-        .appGlass(in: Capsule())
         .disabled(current == nil)
         .sensoryFeedback(.selection, trigger: current)
     }
@@ -145,7 +140,7 @@ struct RideModeView: View {
         let active = on == true
         let busy = model.busyKeys.contains(AppModel.cruiseKey)
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        let foreground = active ? appearance.accent.inkOnColor : appearance.accent.color
+        let foreground = active ? appearance.accent.color : Theme.ink
         return Button {
             if let on = on { model.setCruise(!on) }
         } label: {
@@ -156,25 +151,19 @@ struct RideModeView: View {
                 if busy {
                     ProgressView().tint(foreground)
                 } else {
-                    Text(on == nil ? "—" : (active ? "ON" : "OFF")).font(.title3.weight(.heavy))
+                    Text(on == nil ? "—" : L10n.text(active ? "On" : "Off")).font(.title3.weight(.heavy))
                 }
             }
             .foregroundStyle(foreground)
             .padding(.horizontal, 20)
             .frame(height: 64)
-            .background {
-                if active {
-                    shape.fill(appearance.accent.fillColor)
-                        .overlay { shape.strokeBorder(appearance.accent.color.opacity(0.45)) }
-                }
-            }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .appGlass(in: shape, interactive: true)
+        .appGlass(in: shape, interactive: true, accented: active)
         .disabled(on == nil)
         .sensoryFeedback(.selection, trigger: active)
-        .accessibilityValue(active ? "On" : "Off")
+        .accessibilityValue(L10n.text(on == nil ? "Unknown" : (active ? "On" : "Off")))
     }
 
     @ViewBuilder

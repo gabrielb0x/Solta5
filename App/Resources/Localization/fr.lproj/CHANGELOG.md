@@ -1,5 +1,10 @@
 # Nouveautés
 
+## [2.1.4] — 2026-12-03
+
+- **Trajets** utilise le titre de navigation natif et le sélecteur Liquid Glass d’iOS. Le passage entre les deux sections conserve son fondu.
+- Les interrupteurs et les fenêtres utilisent les matériaux d’iOS. Les commandes et les indicateurs sélectionnés du tableau de bord utilisent du Liquid Glass teinté.
+
 ## [2.1.3] — 2026-12-03
 
 - Le titre **Trajets** reste au-dessus du défilement. Le passage entre **Trajets** et **Performances** utilise un fondu et respecte le réglage **Réduire les animations**.

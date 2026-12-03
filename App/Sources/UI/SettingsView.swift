@@ -110,7 +110,6 @@ private struct ConnectionSettingsView: View {
                 }
             }
         }
-        .toggleStyle(MonoToggleStyle())
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -133,7 +132,6 @@ private struct RideSettingsView: View {
                 }
             }
         }
-        .toggleStyle(MonoToggleStyle())
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -288,7 +286,6 @@ private struct DiagnosticsSettingsView: View {
                          subtitle: "Raw property explorer and experimental, unofficial writes.",
                          icon: "hammer")
             }
-            .toggleStyle(MonoToggleStyle())
             if model.developerMode {
                 NavigationLink {
                     DeveloperView()

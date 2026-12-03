@@ -51,7 +51,7 @@ struct AppAppearance: Codable, Equatable {
                 (Self.linear(red), Self.linear(green), Self.linear(blue))
             }
 
-            var luminance: Double {
+            private var luminance: Double {
                 let (r, g, b) = linearChannels
                 return 0.2126 * r + 0.7152 * g + 0.0722 * b
             }
@@ -80,9 +80,6 @@ struct AppAppearance: Codable, Equatable {
         }
 
         var color: Color { rgb.readableColor }
-        var fillColor: Color { rgb.color }
-        // Choose the stronger text contrast against the exact, opaque accent fill.
-        var inkOnColor: Color { rgb.luminance >= 0.179 ? .black : .white }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()
@@ -216,6 +213,12 @@ struct AppAppearance: Codable, Equatable {
     }
 
     var glassEffect: Glass { glass.effect(tint: accent.rgb.color.opacity(glassTintOpacity)) }
+
+    var selectedGlassEffect: Glass {
+        let material: Glass = glass == .clear ? .clear : .regular
+        let strength = glass == .tinted ? min(0.60, glassTintOpacity * 1.5) : 0.30
+        return material.tint(accent.rgb.color.opacity(strength))
+    }
 
     var navigationTabs: [NavigationTab] {
         // The merged tab takes the earlier position of Trips and Performance in old custom orders.

@@ -195,7 +195,6 @@ private struct ExperimentalToggle: View {
         )) {
             RowLabel(title: title, subtitle: subtitle, icon: icon, busy: model.busyKeys.contains(key))
         }
-        .toggleStyle(MonoToggleStyle())
         .disabled(model.phase != .ready || model.boolValue(key) == nil)
     }
 }

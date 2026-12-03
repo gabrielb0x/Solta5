@@ -93,17 +93,13 @@ struct ScooterAccessory: View {
             if let current = model.cruiseOn { model.setCruise(!current) }
         } label: {
             Image(systemName: "gauge.with.dots.needle.50percent")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(on ? appearance.accent.inkOnColor : appearance.accent.color)
+                .font(.body.weight(on ? .bold : .semibold))
+                .foregroundStyle(on ? appearance.accent.color : Theme.ink)
                 .frame(width: 34, height: 34)
-                .background {
-                    if on {
-                        Circle().fill(appearance.accent.fillColor)
-                            .overlay { Circle().strokeBorder(appearance.accent.color.opacity(0.45)) }
-                    }
-                }
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .appGlass(in: Circle(), interactive: true, accented: on)
         .disabled(model.cruiseOn == nil || model.busyKeys.contains(AppModel.cruiseKey))
         .animation(.easeInOut(duration: 0.2), value: on)
         .accessibilityLabel(on ? "Cruise control on" : "Cruise control off")

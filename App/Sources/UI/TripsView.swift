@@ -11,8 +11,6 @@ struct TripsView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.appAppearance) private var appearance
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var dynamicType
-    @Namespace private var sectionSelection
     @State private var path: [TripsDestination] = []
     @State private var performanceMetric: TrendMetric = .power
     @State private var performanceWindow: TrendWindow = .all
@@ -21,24 +19,21 @@ struct TripsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                header
+                sectionPicker
                 scrollContent
             }
             .background(Theme.background)
             .navigationTitle("Trips")
-            .toolbarVisibility(.hidden, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: TripsDestination.self) { destination in
-                Group {
-                    switch destination {
-                    case .library(let library):
-                        RideArchiveLibraryView(archive: model.rideArchive, library: library)
-                    case .scooterHistory:
-                        ScooterHistoryView()
-                    case .recordedRide(let id, let library):
-                        RecordedRideDetailView(archive: model.rideArchive, id: id, library: library)
-                    }
+                switch destination {
+                case .library(let library):
+                    RideArchiveLibraryView(archive: model.rideArchive, library: library)
+                case .scooterHistory:
+                    ScooterHistoryView()
+                case .recordedRide(let id, let library):
+                    RecordedRideDetailView(archive: model.rideArchive, id: id, library: library)
                 }
-                .toolbarVisibility(.visible, for: .navigationBar)
             }
         }
         .onChange(of: model.tripsSection) { _, _ in
@@ -50,55 +45,17 @@ struct TripsView: View {
         }
     }
 
-    private var header: some View {
-        let layout = dynamicType.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 4))
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Trips")
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            layout {
-                sectionButton("Trips", section: .trips)
-                sectionButton("Performance", section: .performance)
-            }
-            .padding(4)
-            .appGlass(in: RoundedRectangle(cornerRadius: 22))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Trip section")
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.tripsSection)
+    private var sectionPicker: some View {
+        Picker("Trip section", selection: $model.tripsSection) {
+            Text("Trips").tag(TripsSection.trips)
+            Text("Performance").tag(TripsSection.performance)
         }
-        .frame(maxWidth: 680, alignment: .leading)
+        .pickerStyle(.segmented)
+        .tint(appearance.accent.color)
+        .frame(maxWidth: 680)
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
-    }
-
-    private func sectionButton(_ title: LocalizedStringKey, section: TripsSection) -> some View {
-        let selected = model.tripsSection == section
-        let shape = RoundedRectangle(cornerRadius: 18)
-        return Button {
-            model.tripsSection = section
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? appearance.accent.inkOnColor : Theme.ink)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background {
-                    if selected {
-                        shape.fill(appearance.accent.fillColor)
-                            .overlay(shape.strokeBorder(appearance.accent.color.opacity(0.45)))
-                            .matchedGeometryEffect(id: "selection", in: sectionSelection)
-                    }
-                }
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var scrollContent: some View {

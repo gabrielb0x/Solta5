@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.4] — 2026-12-03
+
+- Trips uses the native navigation title and Liquid Glass segmented picker, with a fade between sections.
+- Switches and sheets use iOS system materials. Selected dashboard controls and badges use tinted Liquid Glass.
+
 ## [2.1.3] — 2026-12-03
 
 - Keep the Trips heading above the scrolling content and fade between Trips and Performance. The transition respects Reduce Motion.

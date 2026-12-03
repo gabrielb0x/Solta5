@@ -44,12 +44,10 @@ struct LoginSheet: View {
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(Theme.background)
             .navigationTitle("Xiaomi account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .presentationBackground(.black)
         .sheet(item: $safari) { item in SafariView(url: item.url).ignoresSafeArea() }
         .onChange(of: model.cloudLoggedIn) { _, now in if now { dismiss() } }
         .task(id: method == .qr ? (model.qr?.longPollURL ?? "start") : "") {
@@ -284,11 +282,9 @@ struct ManualKeySheet: View {
                 Spacer()
             }
             .padding(16)
-            .background(Theme.background)
             .navigationTitle("Enter key")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .presentationBackground(.black)
     }
 }

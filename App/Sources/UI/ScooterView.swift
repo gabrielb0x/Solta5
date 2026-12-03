@@ -123,7 +123,6 @@ private struct SettingToggle: View {
         Toggle(isOn: Binding(get: { model.boolValue(key) ?? false }, set: { model.setBool(key, $0) })) {
             RowLabel(title: title, subtitle: subtitle, icon: icon, busy: model.busyKeys.contains(key))
         }
-        .toggleStyle(MonoToggleStyle())
         .disabled(model.boolValue(key) == nil)
     }
 }

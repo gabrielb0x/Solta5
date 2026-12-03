@@ -50,9 +50,11 @@ private struct AppGlassSurface<Surface: Shape>: ViewModifier {
     @Environment(\.appAppearance) private var appearance
     let shape: Surface
     let interactive: Bool
+    let accented: Bool
 
     func body(content: Content) -> some View {
-        content.glassEffect(appearance.glassEffect.interactive(interactive), in: shape)
+        let material = accented ? appearance.selectedGlassEffect : appearance.glassEffect
+        content.glassEffect(material.interactive(interactive), in: shape)
     }
 }
 
@@ -71,48 +73,6 @@ private struct AppGlassButton: ViewModifier {
     }
 }
 
-/// Liquid Glass switch with an accent-colored track when enabled.
-struct MonoToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        MonoToggleBody(configuration: configuration)
-    }
-
-    private struct MonoToggleBody: View {
-        let configuration: ToggleStyleConfiguration
-        @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.appAppearance) private var appearance
-
-        var body: some View {
-            HStack(spacing: 12) {
-                configuration.label
-                Spacer(minLength: 8)
-                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
-                        .fill(configuration.isOn ? appearance.accent.fillColor : Color.clear)
-                        .frame(width: 52, height: 32)
-                        .appGlass(in: Capsule(), interactive: true)
-                        .overlay {
-                            if configuration.isOn { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
-                        }
-                    Circle()
-                        .fill(configuration.isOn ? appearance.accent.inkOnColor : Color.white)
-                        .frame(width: 26, height: 26)
-                        .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
-                        .padding(3)
-                }
-                .opacity(isEnabled ? 1 : 0.4)
-                .animation(.spring(response: 0.25, dampingFraction: 0.8), value: configuration.isOn)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { if isEnabled { configuration.isOn.toggle() } }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(L10n.text(configuration.isOn ? "On" : "Off"))
-            .accessibilityAction { if isEnabled { configuration.isOn.toggle() } }
-        }
-    }
-}
-
 extension View {
     func card(_ padding: CGFloat = 18, radius: CGFloat = Theme.cardRadius) -> some View {
         self.padding(padding)
@@ -127,8 +87,8 @@ extension View {
         appGlass(in: RoundedRectangle(cornerRadius: radius), interactive: true)
     }
 
-    func appGlass(in shape: some Shape, interactive: Bool = false) -> some View {
-        modifier(AppGlassSurface(shape: shape, interactive: interactive))
+    func appGlass(in shape: some Shape, interactive: Bool = false, accented: Bool = false) -> some View {
+        modifier(AppGlassSurface(shape: shape, interactive: interactive, accented: accented))
     }
 
     func glassButton(prominent: Bool = false) -> some View {

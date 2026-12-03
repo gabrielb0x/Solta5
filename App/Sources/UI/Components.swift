@@ -109,7 +109,7 @@ struct MetricTile: View {
 
 enum ChipKind { case neutral, strong, warn, bad }
 
-/// A filled state uses the accent. Outlined pills indicate neutral or warning states.
+/// Glass badges share a material while keeping the status legible.
 struct Chip: View {
     @Environment(\.appAppearance) private var appearance
     var text: String
@@ -123,18 +123,17 @@ struct Chip: View {
         }
         .padding(.vertical, 6).padding(.horizontal, 12)
 
+        return content
+            .foregroundStyle(labelColor)
+            .appGlass(in: Capsule(), accented: kind == .strong)
+    }
+
+    private var labelColor: Color {
         switch kind {
-        case .strong:
-            content
-                .foregroundStyle(appearance.accent.inkOnColor)
-                .background(appearance.accent.fillColor, in: Capsule())
-                .overlay { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
-        case .neutral:
-            content.foregroundStyle(Theme.ink).overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
-        case .warn:
-            content.foregroundStyle(Theme.warn).overlay(Capsule().stroke(Theme.warn.opacity(0.5), lineWidth: 1))
-        case .bad:
-            content.foregroundStyle(Theme.bad).overlay(Capsule().stroke(Theme.bad.opacity(0.6), lineWidth: 1))
+        case .strong: appearance.accent.color
+        case .neutral: Theme.ink
+        case .warn: Theme.warn
+        case .bad: Theme.bad
         }
     }
 }
@@ -216,21 +215,24 @@ struct ControlTile: View {
 /// P / D / S / X speed-mode switch on a Liquid Glass capsule.
 struct ModeSelector: View {
     @Environment(\.appAppearance) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let current: Int?
     var enabled = true
     let onSelect: (RidingMode) -> Void
     @Namespace private var selection
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(RidingMode.allCases) { mode in
-                segment(mode)
+        GlassEffectContainer(spacing: 0) {
+            HStack(spacing: 4) {
+                ForEach(RidingMode.allCases) { mode in
+                    segment(mode)
+                }
             }
+            .padding(4)
         }
-        .padding(4)
         .appGlass(in: Capsule())
         .opacity(enabled ? 1 : 0.55)
-        .animation(.snappy(duration: 0.25), value: current)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: current)
         .sensoryFeedback(.selection, trigger: current)
     }
 
@@ -241,15 +243,14 @@ struct ModeSelector: View {
                 Text(mode.letter).font(.system(.title3, design: .rounded).weight(.heavy))
                 Text(L10n.text(mode.title)).font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(selected ? appearance.accent.inkOnColor : Theme.ink)
+            .foregroundStyle(selected ? appearance.accent.color : Theme.ink)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
             .background {
                 if selected {
-                    Capsule()
-                        .fill(appearance.accent.fillColor)
-                        .overlay { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
-                        .matchedGeometryEffect(id: "selection", in: selection)
+                    Color.clear
+                        .appGlass(in: Capsule(), interactive: true, accented: true)
+                        .glassEffectID("selection", in: selection)
                 }
             }
             .contentShape(Capsule())

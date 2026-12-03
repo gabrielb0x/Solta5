@@ -25,13 +25,11 @@ struct PinEntrySheet: View {
                 Spacer()
             }
             .padding(20)
-            .background(Theme.background)
             .navigationTitle(L10n.text(title)).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { focused = true }
         }
         .presentationDetents([.medium])
-        .presentationBackground(.black)
     }
 }
 
@@ -68,13 +66,11 @@ struct SetPinSheet: View {
                 Spacer()
             }
             .padding(20)
-            .background(Theme.background)
             .navigationTitle(model.hasPin ? "Change PIN" : "Set PIN").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { focused = true }
         }
         .presentationDetents([.medium])
-        .presentationBackground(.black)
     }
 
     private func next() {
@@ -134,13 +130,11 @@ struct SharingPinSheet: View {
                 Spacer()
             }
             .padding(20)
-            .background(Theme.background)
             .navigationTitle("Sharing PIN").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onAppear { focused = true }
         }
         .presentationDetents([.medium])
-        .presentationBackground(.black)
     }
 }
 

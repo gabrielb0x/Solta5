@@ -186,6 +186,7 @@ struct CruiseCard: View {
         let on = model.cruiseOn
         let busy = model.busyKeys.contains(AppModel.cruiseKey)
         let active = on == true
+        let shape = RoundedRectangle(cornerRadius: 22)
         Button {
             if let on = on { model.setCruise(!on) }
         } label: {
@@ -207,20 +208,17 @@ struct CruiseCard: View {
                 } else {
                     Text(on == nil ? "—" : L10n.text(active ? "On" : "Off"))
                         .font(.system(.subheadline, design: .rounded).weight(.heavy))
-                        .padding(.vertical, 7).padding(.horizontal, 12)
-                        .background(active ? appearance.accent.fillColor : Theme.faint, in: Capsule())
-                        .overlay {
-                            if active { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
-                        }
-                        .foregroundStyle(active ? appearance.accent.inkOnColor : Theme.ink)
+                        .foregroundStyle(active ? appearance.accent.color : Theme.dim)
                 }
             }
             .foregroundStyle(Theme.ink)
-            .padding(.vertical, 10)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(shape)
         }
-        .glassButton()
-        .buttonBorderShape(.roundedRectangle)
+        .buttonStyle(.plain)
+        .appGlass(in: shape, interactive: true, accented: active)
         .disabled(on == nil)
         .animation(.easeInOut(duration: 0.25), value: active)
         .sensoryFeedback(.selection, trigger: active)
@@ -331,7 +329,7 @@ private struct ScooterStatusCard: View {
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(appearance.accent.color)
                     .frame(width: 52, height: 52)
-                    .background(Theme.faint, in: Circle())
+                    .appGlass(in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
                     Text(profile.name).font(.title3.weight(.semibold)).lineLimit(1)
                     Text(L10n.text(stateText(nearby: nearby != nil, busy: busy)))
@@ -531,21 +529,17 @@ private struct OnboardingSection: View {
 
     private func step(_ n: Int, _ text: String, done: Bool) -> some View {
         HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(done ? appearance.accent.fillColor : Theme.faint)
-                    .overlay {
-                        if done { Circle().strokeBorder(appearance.accent.color.opacity(0.45)) }
-                    }
+            Group {
                 if done {
                     Image(systemName: "checkmark")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(appearance.accent.inkOnColor)
+                        .foregroundStyle(appearance.accent.color)
                 } else {
-                    Text("\(n)").font(.caption.weight(.bold))
+                    Text("\(n)")
                 }
             }
+            .font(.caption.weight(.bold))
             .frame(width: 26, height: 26)
+            .appGlass(in: Circle(), accented: done)
             Text(L10n.text(text)).font(.subheadline)
         }
     }
