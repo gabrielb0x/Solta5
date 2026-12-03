@@ -65,6 +65,7 @@ private struct AppGlassButton: ViewModifier {
     func body(content: Content) -> some View {
         if prominent {
             content.buttonStyle(.glassProminent)
+                .foregroundStyle(.black)
                 .controlSize(.large)
         } else {
             content.buttonStyle(.glass(appearance.glassEffect.interactive()))
