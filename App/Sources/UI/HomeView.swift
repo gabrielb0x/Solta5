@@ -193,6 +193,7 @@ struct CruiseCard: View {
                 Image(systemName: "gauge.with.dots.needle.50percent")
                     .font(.system(size: 28, weight: .semibold))
                     .frame(width: 40)
+                    .foregroundStyle(on == nil ? Theme.dim : appearance.accent.color)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Cruise control").font(.headline)
                     Text(subtitle(on: on))
@@ -207,8 +208,11 @@ struct CruiseCard: View {
                     Text(on == nil ? "—" : L10n.text(active ? "On" : "Off"))
                         .font(.system(.subheadline, design: .rounded).weight(.heavy))
                         .padding(.vertical, 7).padding(.horizontal, 12)
-                        .background(Capsule().fill(active ? appearance.accent.color : Theme.faint))
-                        .foregroundStyle(active ? Color.black : Theme.ink)
+                        .background(active ? appearance.accent.fillColor : Theme.faint, in: Capsule())
+                        .overlay {
+                            if active { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
+                        }
+                        .foregroundStyle(active ? appearance.accent.inkOnColor : Theme.ink)
                 }
             }
             .foregroundStyle(Theme.ink)
@@ -315,6 +319,7 @@ private struct ConnectSection: View {
 /// Your scooter while it isn't connected: where it is, what it last said, one button.
 private struct ScooterStatusCard: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
     let profile: ScooterProfile
 
     var body: some View {
@@ -324,6 +329,7 @@ private struct ScooterStatusCard: View {
             HStack(spacing: 14) {
                 Image(systemName: "scooter")
                     .font(.title2.weight(.semibold))
+                    .foregroundStyle(appearance.accent.color)
                     .frame(width: 52, height: 52)
                     .background(Theme.faint, in: Circle())
                 VStack(alignment: .leading, spacing: 3) {
@@ -467,6 +473,7 @@ struct NearbySection: View {
 
 private struct OnboardingSection: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
     @State private var showLogin = false
     @State private var showManual = false
 
@@ -475,6 +482,7 @@ private struct OnboardingSection: View {
             VStack(alignment: .leading, spacing: 18) {
                 Image(systemName: "scooter")
                     .font(.system(size: 34, weight: .semibold))
+                    .foregroundStyle(appearance.accent.color)
                     .frame(width: 64, height: 64)
                     .appGlass(in: Circle())
                 VStack(alignment: .leading, spacing: 6) {
@@ -524,9 +532,15 @@ private struct OnboardingSection: View {
     private func step(_ n: Int, _ text: String, done: Bool) -> some View {
         HStack(spacing: 12) {
             ZStack {
-                Circle().fill(done ? Color.white : Theme.faint)
+                Circle()
+                    .fill(done ? appearance.accent.fillColor : Theme.faint)
+                    .overlay {
+                        if done { Circle().strokeBorder(appearance.accent.color.opacity(0.45)) }
+                    }
                 if done {
-                    Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(Color.black)
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(appearance.accent.inkOnColor)
                 } else {
                     Text("\(n)").font(.caption.weight(.bold))
                 }
@@ -540,6 +554,7 @@ private struct OnboardingSection: View {
 /// The scooters on the signed-in Xiaomi account; tap one to fetch its key.
 struct AccountDevicesCard: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -548,7 +563,7 @@ struct AccountDevicesCard: View {
                 if model.cloudDevices.isEmpty {
                     Button { Task { await model.loadDevices() } } label: {
                         HStack {
-                            if model.cloudBusy { ProgressView().tint(.black) }
+                            if model.cloudBusy { ProgressView() }
                             Text(model.cloudBusy ? "Loading…" : "Load my scooters")
                         }
                         .frame(maxWidth: .infinity)
@@ -590,7 +605,9 @@ struct AccountDevicesCard: View {
     @ViewBuilder
     private func trailing(_ d: XiaomiCloud.CloudDevice) -> some View {
         if model.isPendingKey(for: d) {
-            Label("Key ready", systemImage: "checkmark.circle.fill").font(.caption.weight(.semibold))
+            Label("Key ready", systemImage: "checkmark.circle.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.accent.color)
         } else if model.hasProfile(for: d) {
             Text("Saved").font(.caption).foregroundStyle(Theme.dim)
         } else {

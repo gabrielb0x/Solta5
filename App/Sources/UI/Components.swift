@@ -21,15 +21,16 @@ struct DashboardBattery: View {
                 Text(Fmt.percent(charge))
                     .font(.system(.title, design: .rounded).weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Theme.batteryColor(charge))
+                    .foregroundStyle(Theme.batteryColor(charge, accent: appearance.accent.color))
             }
             .accessibilityElement(children: .combine)
         }
     }
 }
 
-/// Battery ring: white while healthy, amber/red only when it gets low.
+/// The healthy battery gauge follows the accent. Low charge uses warning colors.
 struct BatteryRing: View {
+    @Environment(\.appAppearance) private var appearance
     var pct: Double?
     var charging = false
     var size: CGFloat = 128
@@ -38,7 +39,7 @@ struct BatteryRing: View {
     var body: some View {
         let level = pct.flatMap { (0...100).contains($0) ? $0 : nil }
         let p = level ?? 0
-        let color = Theme.batteryColor(level)
+        let color = Theme.batteryColor(level, accent: appearance.accent.color)
         ZStack {
             Circle()
                 .stroke(Theme.faint, lineWidth: lineWidth)
@@ -81,6 +82,7 @@ struct BatteryRing: View {
 
 /// One reading inside a group of metrics.
 struct MetricTile: View {
+    @Environment(\.appAppearance) private var appearance
     var title: String
     var value: String
     var unit = ""
@@ -91,6 +93,7 @@ struct MetricTile: View {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
                     .font(.system(.title3, design: .rounded).weight(.semibold))
+                    .foregroundStyle(value == "—" ? Theme.dim : appearance.accent.color)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -106,8 +109,9 @@ struct MetricTile: View {
 
 enum ChipKind { case neutral, strong, warn, bad }
 
-/// Status pill. `strong` = filled white (an "on" state), `neutral` = outlined.
+/// A filled state uses the accent. Outlined pills indicate neutral or warning states.
 struct Chip: View {
+    @Environment(\.appAppearance) private var appearance
     var text: String
     var kind: ChipKind = .neutral
     var icon: String?
@@ -121,7 +125,10 @@ struct Chip: View {
 
         switch kind {
         case .strong:
-            content.foregroundStyle(Color.black).background(Color.white, in: Capsule())
+            content
+                .foregroundStyle(appearance.accent.inkOnColor)
+                .background(appearance.accent.fillColor, in: Capsule())
+                .overlay { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
         case .neutral:
             content.foregroundStyle(Theme.ink).overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
         case .warn:
@@ -138,7 +145,7 @@ struct SectionHeader: View {
     var title: String
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(Theme.dim)
+            Image(systemName: icon).foregroundStyle(.tint)
             Text(L10n.text(title)).font(.headline)
             Spacer()
         }
@@ -181,7 +188,7 @@ struct ControlTile: View {
                 HStack {
                     Image(systemName: icon)
                         .font(.title3.weight(.semibold))
-                        .foregroundStyle(on ? appearance.accent.color : Theme.ink)
+                        .foregroundStyle(isOn == nil ? Theme.dim : appearance.accent.color)
                         .contentTransition(.symbolEffect(.replace))
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
@@ -208,6 +215,7 @@ struct ControlTile: View {
 
 /// P / D / S / X speed-mode switch on a Liquid Glass capsule.
 struct ModeSelector: View {
+    @Environment(\.appAppearance) private var appearance
     let current: Int?
     var enabled = true
     let onSelect: (RidingMode) -> Void
@@ -233,12 +241,15 @@ struct ModeSelector: View {
                 Text(mode.letter).font(.system(.title3, design: .rounded).weight(.heavy))
                 Text(L10n.text(mode.title)).font(.caption2.weight(.semibold))
             }
-            .foregroundStyle(selected ? Color.black : Theme.ink)
+            .foregroundStyle(selected ? appearance.accent.inkOnColor : Theme.ink)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
             .background {
                 if selected {
-                    Capsule().fill(Color.white).matchedGeometryEffect(id: "selection", in: selection)
+                    Capsule()
+                        .fill(appearance.accent.fillColor)
+                        .overlay { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
+                        .matchedGeometryEffect(id: "selection", in: selection)
                 }
             }
             .contentShape(Capsule())
@@ -262,6 +273,7 @@ struct RowLabel: View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.body)
+                .foregroundStyle(.tint)
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -278,6 +290,7 @@ struct RowLabel: View {
 
 /// Bluetooth signal strength as three bars.
 struct SignalBars: View {
+    @Environment(\.appAppearance) private var appearance
     var rssi: Int
 
     var body: some View {
@@ -285,7 +298,7 @@ struct SignalBars: View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(1...3, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(i <= level ? Theme.ink : Theme.faint)
+                    .fill(i <= level ? appearance.accent.color : Theme.faint)
                     .frame(width: 4, height: CGFloat(4 + i * 4))
             }
         }

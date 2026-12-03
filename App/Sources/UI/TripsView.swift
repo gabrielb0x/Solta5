@@ -9,53 +9,116 @@ enum TripsDestination: Hashable {
 
 struct TripsView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @Namespace private var sectionSelection
     @State private var path: [TripsDestination] = []
     @State private var performanceMetric: TrendMetric = .power
     @State private var performanceWindow: TrendWindow = .all
+    @State private var scrollPosition = ScrollPosition(edge: .top)
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack {
-                    switch model.tripsSection {
-                    case .trips: tripActions
-                    case .performance: PerformanceView(metric: $performanceMetric, window: $performanceWindow)
-                    }
-                }
-                .frame(maxWidth: 680)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity)
-            }
-            .id(model.tripsSection)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("Trip section", selection: $model.tripsSection) {
-                    Text("Trips").tag(TripsSection.trips)
-                    Text("Performance").tag(TripsSection.performance)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 680)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background(.bar)
+            VStack(spacing: 0) {
+                header
+                scrollContent
             }
             .background(Theme.background)
             .navigationTitle("Trips")
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .navigationDestination(for: TripsDestination.self) { destination in
-                switch destination {
-                case .library(let library):
-                    RideArchiveLibraryView(archive: model.rideArchive, library: library)
-                case .scooterHistory:
-                    ScooterHistoryView()
-                case .recordedRide(let id, let library):
-                    RecordedRideDetailView(archive: model.rideArchive, id: id, library: library)
+                Group {
+                    switch destination {
+                    case .library(let library):
+                        RideArchiveLibraryView(archive: model.rideArchive, library: library)
+                    case .scooterHistory:
+                        ScooterHistoryView()
+                    case .recordedRide(let id, let library):
+                        RecordedRideDetailView(archive: model.rideArchive, id: id, library: library)
+                    }
                 }
+                .toolbarVisibility(.visible, for: .navigationBar)
             }
+        }
+        .onChange(of: model.tripsSection) { _, _ in
+            scrollPosition.scrollTo(edge: .top)
         }
         .onChange(of: model.tripsNavigationReset) { _, _ in
             path.removeAll()
+            scrollPosition.scrollTo(edge: .top)
         }
+    }
+
+    private var header: some View {
+        let layout = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Trips")
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            layout {
+                sectionButton("Trips", section: .trips)
+                sectionButton("Performance", section: .performance)
+            }
+            .padding(4)
+            .appGlass(in: RoundedRectangle(cornerRadius: 22))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Trip section")
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.tripsSection)
+        }
+        .frame(maxWidth: 680, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func sectionButton(_ title: LocalizedStringKey, section: TripsSection) -> some View {
+        let selected = model.tripsSection == section
+        let shape = RoundedRectangle(cornerRadius: 18)
+        return Button {
+            model.tripsSection = section
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? appearance.accent.inkOnColor : Theme.ink)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background {
+                    if selected {
+                        shape.fill(appearance.accent.fillColor)
+                            .overlay(shape.strokeBorder(appearance.accent.color.opacity(0.45)))
+                            .matchedGeometryEffect(id: "selection", in: sectionSelection)
+                    }
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var scrollContent: some View {
+        ScrollView {
+            ZStack(alignment: .top) {
+                switch model.tripsSection {
+                case .trips: tripActions.transition(.opacity)
+                case .performance:
+                    PerformanceView(metric: $performanceMetric, window: $performanceWindow)
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: model.tripsSection)
+            .frame(maxWidth: 680)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollPosition($scrollPosition)
     }
 
     private var tripActions: some View {
@@ -82,6 +145,7 @@ struct TripsView: View {
 }
 
 struct TripsMenuLabel: View {
+    @Environment(\.appAppearance) private var appearance
     let title: LocalizedStringKey
     let subtitle: LocalizedStringKey
     let icon: String
@@ -98,6 +162,7 @@ struct TripsMenuLabel: View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.title3.weight(.semibold))
+                .foregroundStyle(appearance.accent.color)
                 .frame(width: 30)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {

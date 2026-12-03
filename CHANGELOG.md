@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.3] — 2026-12-03
+
+- Keep the Trips heading above the scrolling content and fade between Trips and Performance. The transition respects Reduce Motion.
+- Apply the chosen accent to selections, controls, gauges and charts. Overlay charts distinguish measurements by line pattern.
+
 ## [2.1.2] — 2026-12-03
 
 - The tab bar now has four tabs. Switch between Trips and live Performance inside the Trips tab. Existing custom tab orders keep their other positions.

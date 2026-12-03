@@ -252,7 +252,6 @@ struct LoginSheet: View {
         } label: {
             Label("Sign-in log", systemImage: "list.bullet.rectangle").font(.footnote)
         }
-        .tint(Theme.ink)
         .panel(14)
     }
 }

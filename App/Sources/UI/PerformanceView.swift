@@ -4,6 +4,7 @@ import SwiftUI
 
 struct PerformanceView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.appAppearance) private var appearance
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Binding var metric: TrendMetric
     @Binding var window: TrendWindow
@@ -40,6 +41,7 @@ struct PerformanceView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Label("Live readings", systemImage: "dot.radiowaves.left.and.right")
                 .font(.headline)
+                .foregroundStyle(appearance.accent.color)
                 .accessibilityAddTraits(.isHeader)
             layout {
                 LiveSpeedValue(live: model.liveTelemetry, unit: model.speedUnit)
@@ -157,6 +159,7 @@ private struct PerformanceSessionView: View {
                         Text("\(formatted(point.value)) \(unit)")
                             .fontWeight(.semibold)
                             .monospacedDigit()
+                            .foregroundStyle(appearance.accent.color)
                     }
                     .font(.footnote)
                     .accessibilityElement(children: .combine)
@@ -173,7 +176,9 @@ private struct PerformanceSessionView: View {
     private var metricPicker: some View {
         Picker("Trend metric", selection: $metric) {
             ForEach(TrendMetric.allCases) { item in
-                Text(item.title).tag(item)
+                Text(item.title)
+                    .foregroundStyle(item == metric ? appearance.accent.color : Theme.ink)
+                    .tag(item)
             }
         }
         .onChange(of: metric) { _, _ in selectedSeconds = nil }
@@ -288,7 +293,7 @@ private struct PerformanceSessionView: View {
             if let selected {
                 RuleMark(x: .value(selectedTime, selected.elapsedSeconds))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .foregroundStyle(Theme.dim)
+                    .foregroundStyle(appearance.accent.color.opacity(0.6))
                     .accessibilityHidden(true)
                 PointMark(
                     x: .value(selectedTime, selected.elapsedSeconds),

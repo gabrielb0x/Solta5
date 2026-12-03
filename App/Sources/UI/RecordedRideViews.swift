@@ -5,6 +5,7 @@ import UIKit
 
 struct RideCaptureCard: View {
     @ObservedObject var archive: RideArchiveController
+    @Environment(\.appAppearance) private var appearance
     let automatic: Bool
     let connected: Bool
     let start: () -> Void
@@ -29,14 +30,14 @@ struct RideCaptureCard: View {
         switch archive.recordingState {
         case .idle:
             if automatic {
-                status("Automatic ride capture", icon: "waveform.path", color: Theme.ink)
+                status("Automatic ride capture", icon: "waveform.path", color: appearance.accent.color)
                 Text(connected
                      ? "Your next ride starts capturing when you move."
                      : "Connect your scooter to capture your next ride.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.dim)
             } else {
-                status("Manual ride capture", icon: "waveform.path", color: Theme.ink)
+                status("Manual ride capture", icon: "waveform.path", color: appearance.accent.color)
                 if connected {
                     Button("Start recording", systemImage: "record.circle", action: start)
                         .glassButton(prominent: true)
@@ -205,12 +206,13 @@ struct RideArchiveLibraryView: View {
 }
 
 private struct RecordedRideRow: View {
+    @Environment(\.appAppearance) private var appearance
     let summary: RideArchiveSummary
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "waveform.path")
-                .foregroundStyle(Theme.dim)
+                .foregroundStyle(appearance.accent.color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(summary.startedAt, format: .dateTime.day().month(.abbreviated).year().hour().minute())
@@ -227,7 +229,7 @@ private struct RecordedRideRow: View {
             Spacer(minLength: 4)
             Image(systemName: "chevron.right")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.dim)
+                .foregroundStyle(appearance.accent.color)
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
@@ -1036,7 +1038,7 @@ private struct RecordedRideTrendView: View {
                 .disabled(!viewport.canZoomOut)
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
+            .glassButton()
 
             let start = pendingPan ?? viewport.start
             let end = min(viewport.duration, start + viewport.span)
@@ -1108,6 +1110,7 @@ private struct RecordedRideTrendView: View {
             if let selectedSeconds {
                 Text(L10n.format("Nearest readings · %@", RecordedRideFormatting.elapsed(selectedSeconds, includeMilliseconds: viewport.span < 5)))
                     .font(.footnote.weight(.semibold))
+                    .foregroundStyle(appearance.accent.color)
             }
             ForEach(plots.indices, id: \.self) { index in
                 legendRow(plots[index], index: index, comparison: comparison)
@@ -1126,10 +1129,9 @@ private struct RecordedRideTrendView: View {
     private func legendRow(_ plot: RecordedRidePlot, index: Int, comparison: Bool) -> some View {
         let lastVisible = plot.visible.last.map { plot.series.timeline[$0].sampleIndex }
         let readingIndex = selectedSeconds == nil ? lastVisible : selectedIndex(in: plot)
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: legendSymbol(index))
-                .foregroundStyle(lineColor(index))
-                .accessibilityHidden(true)
+        return HStack(alignment: .top, spacing: 8) {
+            legendLine(index)
+                .padding(.top, 7)
             VStack(alignment: .leading, spacing: 3) {
                 Text(plot.metric.title).fontWeight(.semibold)
                 if comparison {
@@ -1142,6 +1144,7 @@ private struct RecordedRideTrendView: View {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(RecordedRideFormatting.number(value, unit: plot.metric.unit))
                         .monospacedDigit()
+                        .foregroundStyle(appearance.accent.color)
                     Text(RecordedRideFormatting.elapsed(elapsed(for: readingIndex)))
                         .foregroundStyle(Theme.dim)
                 }
@@ -1162,7 +1165,7 @@ private struct RecordedRideTrendView: View {
             if let selectedSeconds {
                 RuleMark(x: .value(L10n.text("Selected time"), selectedSeconds))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .foregroundStyle(Theme.dim)
+                    .foregroundStyle(appearance.accent.color.opacity(0.6))
                     .accessibilityHidden(true)
             }
         }
@@ -1212,7 +1215,7 @@ private struct RecordedRideTrendView: View {
                 y: .value(plot.metric.title, value),
                 series: .value(L10n.text("Series"), "\(index).\(point.segment)")
             )
-            .lineStyle(StrokeStyle(lineWidth: 2, dash: lineDash(index)))
+            .lineStyle(seriesStroke(index))
             .foregroundStyle(color)
             if plot.points.count <= 40 || isolated.contains(point.id) {
                 PointMark(x: .value(L10n.text("Elapsed time"), point.elapsed), y: .value(plot.metric.title, value))
@@ -1256,21 +1259,29 @@ private struct RecordedRideTrendView: View {
     private func lineColor(_ index: Int) -> Color {
         switch index {
         case 0: return appearance.accent.color
-        case 1: return .orange
-        default: return .purple
+        case 1: return appearance.accent.color.opacity(0.88)
+        default: return appearance.accent.color.opacity(0.76)
         }
     }
 
-    private func lineDash(_ index: Int) -> [CGFloat] {
+    private func seriesStroke(_ index: Int) -> StrokeStyle {
+        let dash: [CGFloat]
         switch index {
-        case 0: return []
-        case 1: return [6, 4]
-        default: return [2, 4]
+        case 0: dash = []
+        case 1: dash = [7, 4]
+        default: dash = [1, 4]
         }
+        return StrokeStyle(lineWidth: 2, lineCap: .round, dash: dash)
     }
 
-    private func legendSymbol(_ index: Int) -> String {
-        index == 0 ? "minus" : "ellipsis"
+    private func legendLine(_ index: Int) -> some View {
+        Path { path in
+            path.move(to: CGPoint(x: 1, y: 1))
+            path.addLine(to: CGPoint(x: 27, y: 1))
+        }
+        .stroke(lineColor(index), style: seriesStroke(index))
+        .frame(width: 28, height: 2)
+        .accessibilityHidden(true)
     }
 }
 

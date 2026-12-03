@@ -29,7 +29,6 @@ struct DeveloperView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Theme.background)
-        .tint(Theme.ink)
         .navigationTitle("Developer")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -119,15 +118,15 @@ struct DeveloperView: View {
                 Button { model.probe(siid: siid, piid: piid) } label: {
                     Label("Read", systemImage: "arrow.down.circle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .glassButton()
                 Button { confirmWrite = true } label: {
                     Label("Write", systemImage: "arrow.up.circle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .glassButton()
                 Button { confirmAction = true } label: {
                     Label("Action", systemImage: "bolt.circle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .glassButton()
             }
             .disabled(!live)
             .listRowBackground(Color.clear)

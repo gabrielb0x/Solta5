@@ -66,7 +66,7 @@ struct RideModeView: View {
                 Text(Fmt.percent(charge)).monospacedDigit()
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Theme.batteryColor(charge))
+            .foregroundStyle(Theme.batteryColor(charge, accent: appearance.accent.color))
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .appGlass(in: Capsule())
@@ -103,17 +103,23 @@ struct RideModeView: View {
         let current = model.intValue(AppModel.modeKey)
         return HStack(spacing: 18) {
             ForEach(RidingMode.allCases) { mode in
+                let selected = current == mode.rawValue
                 Button { model.set(AppModel.modeKey, to: mode.rawValue) } label: {
                     Text(mode.letter)
                         .font(.system(.title3, design: .rounded).weight(.heavy))
-                        .foregroundStyle(current == mode.rawValue ? Color.black : Theme.dim)
+                        .foregroundStyle(selected ? appearance.accent.inkOnColor : Theme.dim)
                         .frame(width: 40, height: 40)
-                        .background { if current == mode.rawValue { Circle().fill(Color.white) } }
+                        .background {
+                            if selected {
+                                Circle().fill(appearance.accent.fillColor)
+                                    .overlay { Circle().strokeBorder(appearance.accent.color.opacity(0.45)) }
+                            }
+                        }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(mode.title) mode")
-                .accessibilityAddTraits(current == mode.rawValue ? .isSelected : [])
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .padding(4)
@@ -139,6 +145,7 @@ struct RideModeView: View {
         let active = on == true
         let busy = model.busyKeys.contains(AppModel.cruiseKey)
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let foreground = active ? appearance.accent.inkOnColor : appearance.accent.color
         return Button {
             if let on = on { model.setCruise(!on) }
         } label: {
@@ -147,15 +154,20 @@ struct RideModeView: View {
                 Text("Cruise").font(.title3.weight(.bold))
                 Spacer()
                 if busy {
-                    ProgressView().tint(active ? .black : .white)
+                    ProgressView().tint(foreground)
                 } else {
                     Text(on == nil ? "—" : (active ? "ON" : "OFF")).font(.title3.weight(.heavy))
                 }
             }
-            .foregroundStyle(active ? Color.black : Color.white)
+            .foregroundStyle(foreground)
             .padding(.horizontal, 20)
             .frame(height: 64)
-            .background { if active { shape.fill(Color.white) } }
+            .background {
+                if active {
+                    shape.fill(appearance.accent.fillColor)
+                        .overlay { shape.strokeBorder(appearance.accent.color.opacity(0.45)) }
+                }
+            }
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -171,11 +183,11 @@ struct RideModeView: View {
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             ZStack {
                 shape.trim(from: 0, to: holdProgress)
-                    .stroke(locked ? Theme.warn : Theme.ink, lineWidth: 3)
+                    .stroke(locked ? Theme.warn : appearance.accent.color, lineWidth: 3)
                 Label(locked ? "Hold to unlock" : "Hold to lock",
                       systemImage: locked ? "lock.fill" : "lock.open.fill")
                     .font(.headline)
-                    .foregroundStyle(locked ? Theme.warn : Theme.ink)
+                    .foregroundStyle(locked ? Theme.warn : appearance.accent.color)
             }
             .frame(height: 60)
             .contentShape(shape)

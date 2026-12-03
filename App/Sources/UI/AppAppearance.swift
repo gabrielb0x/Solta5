@@ -47,18 +47,28 @@ struct AppAppearance: Codable, Equatable {
             }
             var color: Color { Color(.sRGB, red: red, green: green, blue: blue) }
 
+            private var linearChannels: (red: Double, green: Double, blue: Double) {
+                (Self.linear(red), Self.linear(green), Self.linear(blue))
+            }
+
+            var luminance: Double {
+                let (r, g, b) = linearChannels
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b
+            }
+
             var readableColor: Color {
-                func linear(_ channel: Double) -> Double {
-                    if channel <= 0.04045 { return channel / 12.92 }
-                    return pow((channel + 0.055) / 1.055, 2.4)
-                }
-                let r = linear(red), g = linear(green), b = linear(blue)
-                let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
                 // Lift dark color choices for foreground use on the app's dark glass.
                 let minimumLuminance = 0.34
+                let luminance = self.luminance
                 guard luminance < minimumLuminance else { return color }
+                let (r, g, b) = linearChannels
                 let lift = (minimumLuminance - luminance) / (1 - luminance)
                 return Color(.sRGBLinear, red: r + (1 - r) * lift, green: g + (1 - g) * lift, blue: b + (1 - b) * lift)
+            }
+
+            private static func linear(_ channel: Double) -> Double {
+                if channel <= 0.04045 { return channel / 12.92 }
+                return pow((channel + 0.055) / 1.055, 2.4)
             }
         }
 
@@ -70,6 +80,9 @@ struct AppAppearance: Codable, Equatable {
         }
 
         var color: Color { rgb.readableColor }
+        var fillColor: Color { rgb.color }
+        // Choose the stronger text contrast against the exact, opaque accent fill.
+        var inkOnColor: Color { rgb.luminance >= 0.179 ? .black : .white }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.singleValueContainer()

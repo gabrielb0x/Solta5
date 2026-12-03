@@ -1,5 +1,10 @@
 # Nouveautés
 
+## [2.1.3] — 2026-12-03
+
+- Le titre **Trajets** reste au-dessus du défilement. Le passage entre **Trajets** et **Performances** utilise un fondu et respecte le réglage **Réduire les animations**.
+- La couleur choisie s’applique aux sélections, aux commandes, aux jauges et aux graphiques. Les courbes superposées se distinguent par leur tracé.
+
 ## [2.1.2] — 2026-12-03
 
 - La barre passe à quatre onglets. Dans **Trajets**, basculez entre les enregistrements et les **Performances** en direct. L’ordre des autres onglets reste personnalisé.

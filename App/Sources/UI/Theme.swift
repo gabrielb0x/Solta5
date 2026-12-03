@@ -11,11 +11,11 @@ enum Theme {
 
     static let cardRadius: CGFloat = 26
 
-    static func batteryColor(_ pct: Double?) -> Color {
+    static func batteryColor(_ pct: Double?, accent: Color) -> Color {
         guard let p = pct, (0...100).contains(p) else { return dim }
         if p <= 15 { return bad }
         if p <= 30 { return warn }
-        return ink
+        return accent
     }
 
     static func batterySymbol(_ pct: Double?, charging: Bool) -> String {
@@ -66,6 +66,7 @@ private struct AppGlassButton: ViewModifier {
                 .controlSize(.large)
         } else {
             content.buttonStyle(.glass(appearance.glassEffect.interactive()))
+                .foregroundStyle(.tint)
         }
     }
 }
@@ -87,11 +88,14 @@ struct MonoToggleStyle: ToggleStyle {
                 Spacer(minLength: 8)
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule()
-                        .fill(configuration.isOn ? appearance.accent.color : Color.clear)
+                        .fill(configuration.isOn ? appearance.accent.fillColor : Color.clear)
                         .frame(width: 52, height: 32)
                         .appGlass(in: Capsule(), interactive: true)
+                        .overlay {
+                            if configuration.isOn { Capsule().strokeBorder(appearance.accent.color.opacity(0.45)) }
+                        }
                     Circle()
-                        .fill(configuration.isOn ? Color.black : Color.white)
+                        .fill(configuration.isOn ? appearance.accent.inkOnColor : Color.white)
                         .frame(width: 26, height: 26)
                         .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
                         .padding(3)
@@ -103,7 +107,7 @@ struct MonoToggleStyle: ToggleStyle {
             .onTapGesture { if isEnabled { configuration.isOn.toggle() } }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-.accessibilityValue(L10n.text(configuration.isOn ? "On" : "Off"))
+            .accessibilityValue(L10n.text(configuration.isOn ? "On" : "Off"))
             .accessibilityAction { if isEnabled { configuration.isOn.toggle() } }
         }
     }

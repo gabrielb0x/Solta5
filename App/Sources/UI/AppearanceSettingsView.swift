@@ -81,6 +81,7 @@ struct AppearanceSettingsView: View {
                 .disabled(appearance.options == AppAppearance())
             }
         }
+        .toggleStyle(MonoToggleStyle())
         .scrollContentBackground(.hidden)
         .background(Theme.background)
         .navigationTitle("Appearance & Display")

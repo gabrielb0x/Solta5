@@ -12,7 +12,7 @@ struct PinEntrySheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Theme.ink)
+                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(.tint)
                 SecureField("PIN", text: $pin)
                     .keyboardType(.numberPad).multilineTextAlignment(.center)
                     .focused($focused)
@@ -48,7 +48,7 @@ struct SetPinSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Theme.ink)
+                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(.tint)
                 Text(confirming ? "Type the same PIN again."
                                 : "Choose a PIN of 4 digits or more. Solta5 asks for it before unlocking the scooter.")
                     .font(.footnote).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
@@ -109,7 +109,7 @@ struct SharingPinSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(Theme.ink)
+                Image(systemName: "lock.shield").font(.system(size: 40)).foregroundStyle(.tint)
                 Text("“\(device.name)” is shared with a PIN. Enter the Mi Home sharing PIN to fetch its key.")
                     .font(.footnote).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
                 SecureField("Sharing PIN", text: $pin)

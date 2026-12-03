@@ -6,6 +6,7 @@ import SwiftUI
 /// Kept free of @State: the system may rebuild it when the tab bar changes size.
 struct ScooterAccessory: View {
     @ObservedObject var model: AppModel
+    @Environment(\.appAppearance) private var appearance
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     private var compact: Bool { placement == .inline }
@@ -52,10 +53,11 @@ struct ScooterAccessory: View {
         case .ready:
             Image(systemName: Theme.batterySymbol(model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0))
                 .font(.body.weight(.semibold))
-                .foregroundStyle(Theme.batteryColor(model.num("1.2")))
+                .foregroundStyle(Theme.batteryColor(model.num("1.2"), accent: appearance.accent.color))
         default:
             Image(systemName: profile == nil && model.pendingLtmkHex == nil ? "plus.circle" : "scooter")
                 .font(.body.weight(.semibold))
+                .foregroundStyle(appearance.accent.color)
         }
     }
 
@@ -68,6 +70,7 @@ struct ScooterAccessory: View {
                     Button { model.setRideMode(true) } label: {
                         Image(systemName: "speedometer")
                             .font(.body.weight(.semibold))
+                            .foregroundStyle(appearance.accent.color)
                             .frame(width: 34, height: 34)
                     }
                     .buttonStyle(.plain)
@@ -91,9 +94,14 @@ struct ScooterAccessory: View {
         } label: {
             Image(systemName: "gauge.with.dots.needle.50percent")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(on ? Color.black : Theme.ink)
+                .foregroundStyle(on ? appearance.accent.inkOnColor : appearance.accent.color)
                 .frame(width: 34, height: 34)
-                .background { if on { Circle().fill(Color.white) } }
+                .background {
+                    if on {
+                        Circle().fill(appearance.accent.fillColor)
+                            .overlay { Circle().strokeBorder(appearance.accent.color.opacity(0.45)) }
+                    }
+                }
         }
         .buttonStyle(.plain)
         .disabled(model.cruiseOn == nil || model.busyKeys.contains(AppModel.cruiseKey))
@@ -149,6 +157,7 @@ struct ScooterAccessory: View {
 
 private struct RideCaptureBadge: View {
     @ObservedObject var archive: RideArchiveController
+    @Environment(\.appAppearance) private var appearance
     let openTrips: () -> Void
 
     var body: some View {
@@ -157,7 +166,7 @@ private struct RideCaptureBadge: View {
         } else if archive.recordingState == .paused {
             badge("Capture paused", icon: "pause.circle", color: Theme.warn)
         } else if !archive.drafts.isEmpty {
-            badge("Recent rides", icon: "tray.fill", color: Theme.ink)
+            badge("Recent rides", icon: "tray.fill", color: appearance.accent.color)
         }
     }
 
