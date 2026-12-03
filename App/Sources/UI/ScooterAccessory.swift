@@ -110,7 +110,7 @@ struct ScooterAccessory: View {
 
     private var batteryText: String {
         let pct = Fmt.percent(model.num("1.2"))
-        let range = model.num("1.7").map { "\(Fmt.num($0)) \(model.distanceUnit)" }
+        let range = model.estimatedRange.map { "≈ \(Fmt.range($0)) \(model.distanceUnit)" }
         return [pct, range].compactMap { $0 }.joined(separator: " · ")
     }
 

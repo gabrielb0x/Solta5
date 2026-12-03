@@ -130,7 +130,16 @@ private struct HeroCard: View {
             layout {
                 VStack(alignment: .leading, spacing: 10) {
                     LiveSpeedValue(live: model.liveTelemetry, unit: model.speedUnit)
-                    MetricTile(title: "Range", value: Fmt.num(model.num("1.7")), unit: model.distanceUnit)
+                    MetricTile(title: "Estimated range", value: Fmt.range(model.estimatedRange), unit: model.distanceUnit)
+                    if let rate = model.rangeEstimate?.wattHoursPerKilometer {
+                        Text("\(Fmt.num(rate)) Wh/km")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(Theme.dim)
+                    } else {
+                        Text("Waiting for ride data")
+                            .font(.caption)
+                            .foregroundStyle(Theme.dim)
+                    }
                 }
                 DashboardBattery(charge: model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0)
             }
@@ -154,6 +163,17 @@ private struct HeroCard: View {
             Chip(text: "Riding", icon: "figure.outdoor.cycle")
         } else {
             Chip(text: "Connected", icon: "dot.radiowaves.left.and.right")
+        }
+        if let rssi = model.ble.connectedRSSI {
+            HStack(spacing: 5) {
+                SignalBars(rssi: rssi)
+                Text("\(rssi.formatted()) dBm").monospacedDigit()
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(Theme.dim)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Bluetooth signal")
+            .accessibilityValue("\(rssi.formatted()) dBm")
         }
     }
 }
@@ -368,10 +388,11 @@ private struct ScooterStatusCard: View {
 
     private func snapshotRow(_ snap: ScooterSnapshot) -> some View {
         let unit = snap.imperial ? "mi" : "km"
+        let range = snap.estimatedRangeKm.map { $0 * Catalog.unitMultiplier(snap.imperial ? 0 : 1) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 snapshotItem("Battery", Fmt.percent(snap.battery))
-                snapshotItem("Range", snap.range.map { "\(Fmt.num($0)) \(unit)" } ?? "—")
+                snapshotItem("Estimated range", range.map { "\(Fmt.range($0)) \(unit)" } ?? "—")
                 snapshotItem("Odometer", snap.odometer.map { "\(Fmt.whole($0)) \(unit)" } ?? "—")
             }
             Text("Last seen \(Fmt.ago(snap.updated))")

@@ -1,5 +1,11 @@
 # Nouveautés
 
+## [2.1.5] — 2026-12-03
+
+- L’accueil estime l’autonomie restante à partir de la consommation et de la distance mesurées pendant le trajet. L’estimation s’affiche après au moins 90 secondes de déplacement et 500 mètres mesurés.
+- L’accueil affiche le signal Bluetooth mesuré en dBm et sous forme de barres lorsque la trottinette est connectée.
+- Les libellés de puissance, de consommation et de recharge de la batterie s’affichent désormais en français lorsque cette langue est sélectionnée.
+
 ## [2.1.4] — 2026-12-03
 
 - **Trajets** utilise le titre de navigation natif et le sélecteur Liquid Glass d’iOS. Le passage entre les deux sections conserve son fondu.

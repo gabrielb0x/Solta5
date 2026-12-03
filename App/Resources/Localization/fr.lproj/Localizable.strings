@@ -72,6 +72,7 @@
 "Bluetooth chip" = "Puce Bluetooth";
 "Bluetooth is off" = "Le Bluetooth est désactivé";
 "Bluetooth search" = "Recherche Bluetooth";
+"Bluetooth signal" = "Signal Bluetooth";
 "Bluetooth write" = "Écriture Bluetooth";
 "BMS firmware" = "Micrologiciel du BMS";
 "brake lever error" = "erreur du levier de frein";
@@ -172,6 +173,7 @@
 "Estimated heat loss" = "Pertes thermiques estimées";
 "Estimated increase above the model’s temperature baseline." = "Hausse estimée par rapport à la température de référence du modèle.";
 "Estimated motor heating" = "Échauffement moteur estimé";
+"Estimated range" = "Autonomie estimée";
 "Estimated temperature rise" = "Hausse de température estimée";
 "Every %lld days · %lld left" = "Tous les %1$lld jours · %2$lld restants";
 "Everything the scooter reports" = "Toutes les données transmises par la trottinette";
@@ -577,6 +579,7 @@
 "Voltage and current" = "Tension et courant";
 "Waiting for confirmation…" = "En attente de confirmation…";
 "Waiting for reading" = "En attente d’une mesure";
+"Waiting for ride data" = "En attente des données du trajet";
 "Walk" = "Marche";
 "weak" = "faible";
 "Weak" = "Faible";

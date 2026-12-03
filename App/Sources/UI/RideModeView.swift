@@ -128,7 +128,7 @@ struct RideModeView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
         return layout {
-            MetricTile(title: "Range", value: Fmt.num(model.num("1.7")), unit: model.distanceUnit)
+            MetricTile(title: "Estimated range", value: Fmt.range(model.estimatedRange), unit: model.distanceUnit)
             MetricTile(title: "Trip", value: Fmt.num(model.num("1.9")), unit: model.distanceUnit)
             MetricTile(title: "Ride time", value: model.properties["2.8"]?.text ?? "—")
         }

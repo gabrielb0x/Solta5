@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.5] — 2026-12-03
+
+- The Home dashboard estimates remaining range from the battery consumption and distance measured during the current ride. It waits for at least 90 seconds of movement and 500 metres of usable data.
+- Home shows the connected scooter’s measured Bluetooth signal in dBm and as bars.
+- Live battery power, draw and charging labels now follow the app’s French language setting.
+
 ## [2.1.4] — 2026-12-03
 
 - Trips uses the native navigation title and Liquid Glass segmented picker, with a fade between sections.

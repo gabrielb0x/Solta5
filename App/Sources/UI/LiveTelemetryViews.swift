@@ -162,7 +162,7 @@ struct LiveWattsValue: View {
 
         var directedPower: Double { directionKnown ? (watts ?? 0) : 0 }
 
-        var title: String {
+        var title: LocalizedStringKey {
             if directedPower < 0 { return "Battery charging" }
             if directedPower > 0 { return "Battery draw" }
             return "Battery power"
@@ -217,7 +217,7 @@ struct LiveMotorHeating: View {
 
     private func temperatureRise(_ rise: Double?) -> String {
         guard let rise, rise.isFinite else { return "—" }
-        return rise.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(0...1)))
+        return rise.formatted(.number.sign(strategy: .always(includingZero: false)).precision(.fractionLength(0...1)).locale(L10n.locale))
     }
 
     private struct Sample: Equatable {

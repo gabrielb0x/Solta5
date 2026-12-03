@@ -18,10 +18,12 @@ safe controls.
 - **Native Liquid Glass tab bar** (Home · Scooter · Trips · Settings) that
   shrinks while you scroll, with the scooter's live status — battery, range and a
   cruise-control button — riding above it on every tab.
-- **Home**: battery percentage reported by the scooter, range, cruise control,
-  riding mode, tail light and lock. The live dashboard shows speed, DC battery
-  power, voltage and current. When the scooter is off, it shows the last known
-  battery, range and odometer.
+- **Home**: battery percentage, cruise control, riding mode, tail light and lock.
+  The live dashboard shows speed, DC battery power, voltage, current and Bluetooth
+  signal strength. It estimates range from battery energy and odometer data after
+  at least 90 seconds of movement and 500 metres of usable measurements. When the
+  scooter is off, it shows the last saved battery and odometer, plus the range
+  estimate if it was available at disconnect.
 - **Scooter**: every safe setting as a real switch or picker — energy recovery,
   traction control, smart downhill, hill parking, tail light, automatic
   headlight, units… — plus battery health (cycles, temperature, energy

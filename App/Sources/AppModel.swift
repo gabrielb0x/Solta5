@@ -10,7 +10,7 @@ import UIKit
 /// show (battery, odometer, ride history) while the scooter is off or out of range.
 struct ScooterSnapshot: Codable, Equatable {
     var battery: Double?
-    var range: Double?
+    var estimatedRangeKm: Double?
     var odometer: Double?
     var imperial = false
     var firmware: String?
@@ -89,6 +89,8 @@ final class AppModel: ObservableObject {
     static let tailLightKey = "2.4"
     static let speedKey = "2.1"
     static let movingKey = "2.7"
+    // Rated energy of the Scooter 5 Pro pack T2336-BD4A (Xiaomi specifications).
+    private static let batteryCapacityWh = 477.0
 
     // Navigation
     @Published var tab: AppTab = .home
@@ -117,6 +119,8 @@ final class AppModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var statusMessage = ""
     let liveTelemetry = LiveScooterTelemetry()
+    @Published private(set) var rangeEstimate: RideRangeEstimator.Estimate?
+    var estimatedRange: Double? { rangeEstimate.map { $0.kilometers * unitMult } }
     let rideArchive = RideArchiveController(directory: URL.applicationSupportDirectory
         .appending(path: "Solta5", directoryHint: .isDirectory)
         .appending(path: "Rides", directoryHint: .isDirectory))
@@ -188,6 +192,14 @@ final class AppModel: ObservableObject {
 
     private var snapshotDirty = false
     private var lastSnapshotSave = Date.distantPast
+    private var rangeEstimator = RideRangeEstimator()
+    private var lastRangeRefresh: TimeInterval?
+    private var lastRangeCharge: TimeInterval?
+    private var lastRangePower: TimeInterval?
+    private var lastRangeDistance: TimeInterval?
+    private var lastRangeMotion: (moving: Bool, at: TimeInterval)?
+    private var rangeIsCharging = false
+    private var interruptedRange: (id: UUID, at: TimeInterval)?
     private var setupInProgress = false
     private var sceneIsActive = true
     private var isInBackground = false
@@ -602,6 +614,7 @@ final class AppModel: ObservableObject {
             }
         }
         if rideArchive.sessionOpen, recordingPeripheralID != device.id { closeRideCapture() }
+        resetRangeSession(connectingTo: device.id)
         var profile = profile
         profile.id = device.id.uuidString             // the peripheral id can change (new phone, reset)
         if profile.mac == nil { profile.mac = device.mac }
@@ -684,6 +697,7 @@ final class AppModel: ObservableObject {
         closeRideCapture()
         rideMotion = RideCaptureMotion()
         tearDownSession()
+        interruptedRange = nil
         ble.disconnect()
         setStatus(.idle, "")
         resumeDiscovery()
@@ -692,7 +706,13 @@ final class AppModel: ObservableObject {
     private func tearDownSession() {
         rideArchive.setLinkReady(false)
         saveSnapshot(force: true)
-        performanceHistory.finish(at: ProcessInfo.processInfo.systemUptime)
+        let now = ProcessInfo.processInfo.systemUptime
+        performanceHistory.finish(at: now)
+        if phase == .ready, let id = currentProfile.flatMap({ UUID(uuidString: $0.id) }) {
+            interruptedRange = (id, now)
+            rangeEstimator.recordPower(watts: nil, isCharging: false, at: now)
+        }
+        rangeEstimate = nil
         generation += 1
         pollTask?.cancel()
         pollTask = nil
@@ -733,6 +753,7 @@ final class AppModel: ObservableObject {
     // MARK: - Recording and scene lifecycle
 
     func setSceneActivity(_ scenePhase: ScenePhase) {
+        ble.setRSSIMonitoring(scenePhase == .active && phase == .ready)
         switch scenePhase {
         case .active:
             sceneIsActive = true
@@ -895,6 +916,7 @@ final class AppModel: ObservableObject {
     // MARK: - Polling
 
     private func startPolling(_ client: SpecClient) {
+        ble.setRSSIMonitoring(sceneIsActive && !isInBackground)
         pollTask?.cancel()
         generation += 1
         let gen = generation
@@ -912,6 +934,7 @@ final class AppModel: ObservableObject {
                 try? await Task.sleep(nanoseconds: delay)
                 guard let self, self.alive(gen) else { return }
                 self.liveTelemetry.expire(unitMultiplier: self.unitMult)
+                self.refreshRangeEstimate(at: ProcessInfo.processInfo.systemUptime)
             }
         }
     }
@@ -945,7 +968,7 @@ final class AppModel: ObservableObject {
                 Target(siid: 2, piid: 1, interval: 1.5), Target(siid: 1, piid: 6, interval: 1.5),
                 Target(siid: 1, piid: 5, interval: 2), Target(siid: 1, piid: 4, interval: 2.5),
                 Target(siid: 1, piid: 2, interval: 6), Target(siid: 2, piid: 7, interval: 3),
-                Target(siid: 3, piid: 10, interval: 6),
+                Target(siid: 3, piid: 10, interval: 6), Target(siid: 2, piid: 6, interval: 2.5),
             ], background: [])
         }
         if plan == .backgroundRecording {
@@ -953,7 +976,7 @@ final class AppModel: ObservableObject {
                 Target(siid: 2, piid: 1, interval: 0.6), Target(siid: 1, piid: 6, interval: 0.6),
                 Target(siid: 1, piid: 5, interval: 0.9), Target(siid: 1, piid: 4, interval: 1.5),
                 Target(siid: 1, piid: 2, interval: 2.5), Target(siid: 2, piid: 7, interval: 1.5),
-                Target(siid: 3, piid: 10, interval: 3),
+                Target(siid: 3, piid: 10, interval: 3), Target(siid: 2, piid: 6, interval: 1.5),
             ], background: [
                 Target(siid: 1, piid: 9, interval: 4), Target(siid: 2, piid: 8, interval: 4),
                 Target(siid: 2, piid: 9, interval: 6), Target(siid: 3, piid: 2, interval: 8),
@@ -969,6 +992,7 @@ final class AppModel: ObservableObject {
             Target(siid: 1, piid: 5, interval: 0.50, rideInterval: 0.35),
             Target(siid: 1, piid: 4, interval: 0.85, rideInterval: 0.70),
             Target(siid: 2, piid: 7, interval: 1.25, rideInterval: 0.85),
+            Target(siid: 2, piid: 6, interval: 1.5),
             Target(siid: 3, piid: 10, interval: 2.5),
         ]
         let fastKeys = Set(fast.map(\.key))
@@ -1091,7 +1115,10 @@ final class AppModel: ObservableObject {
         if LiveScooterTelemetry.fastKeys.contains(key) || key == "3.10" || key == Self.movingKey {
             liveTelemetry.record(fmt, unitMultiplier: unitMult)
             recordRideProperty(obj, includeLiveEstimates: true)
-            if LiveScooterTelemetry.fastKeys.contains(key) { return fmt }
+            if LiveScooterTelemetry.fastKeys.contains(key) {
+                if key == "1.4" || key == "1.5" { recordRangePower(accepted: fmt.num != nil) }
+                return fmt
+            }
         } else {
             recordRideProperty(obj)
         }
@@ -1099,10 +1126,90 @@ final class AppModel: ObservableObject {
         if key == "1.2", fmt.num == nil, storedProperties[key]?.num != nil { return fmt }
         if storedProperties[key] != fmt {
             storedProperties[key] = fmt
-            if ["1.2", "1.7", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
+            if ["1.2", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
         }
+        recordRangeProperty(fmt)
         saveSnapshot()
         return fmt
+    }
+
+    // MARK: - Ride range
+
+    private func resetRangeSession(connectingTo id: UUID) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if interruptedRange.map({ $0.id == id && now - $0.at <= Self.rideLinkGrace }) != true {
+            rangeEstimator = RideRangeEstimator()
+        }
+        interruptedRange = nil
+        rangeEstimate = nil
+        lastRangeRefresh = nil
+        lastRangeCharge = nil
+        lastRangePower = nil
+        lastRangeDistance = nil
+        lastRangeMotion = nil
+        rangeIsCharging = false
+    }
+
+    private func recordRangePower(accepted: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let reading = liveTelemetry.reading
+        // Signed battery current distinguishes pack draw and regeneration. The scooter's
+        // separate power property is unsigned, and its reported speed is a ride average.
+        let watts = reading.voltage.flatMap { voltage -> Double? in
+            guard accepted, (30...60).contains(voltage), let current = reading.current,
+                  (-80...80).contains(current) else { return nil }
+            return voltage * current
+        }
+        if watts != nil, !rangeIsCharging { lastRangePower = now }
+        rangeEstimator.recordPower(watts: watts, isCharging: rangeIsCharging, at: now)
+    }
+
+    private func recordRangeProperty(_ property: FormattedProperty) {
+        guard let value = property.num, value.isFinite else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        switch property.key {
+        case "1.2" where (0...100).contains(value):
+            lastRangeCharge = now
+        case Self.movingKey:
+            if property.type == "BOOL" || value == 0 || value == 2 {
+                lastRangeMotion = (value != 0, now)
+            }
+        case "2.6" where value >= 0:
+            lastRangeDistance = now
+            let moving: Bool? = lastRangeMotion.flatMap { state in
+                now - state.at <= 6 ? state.moving : nil
+            }
+            let odometerKm = (value / unitMult * 100).rounded() / 100
+            rangeEstimator.recordDistance(odometerKm: odometerKm, moving: moving, at: now)
+        case "3.10":
+            rangeIsCharging = value != 0
+            if rangeIsCharging {
+                lastRangePower = nil
+                rangeEstimator.recordPower(watts: nil, isCharging: true, at: now)
+                refreshRangeEstimate(at: now, force: true)
+            }
+        default:
+            break
+        }
+    }
+
+    private func refreshRangeEstimate(at now: TimeInterval, force: Bool = false) {
+        if !force, let lastRangeRefresh, now - lastRangeRefresh < 2 { return }
+        lastRangeRefresh = now
+        let fresh = (lastRangeCharge.map { now - $0 <= 20 } ?? false)
+            && (lastRangePower.map { now - $0 <= 8 } ?? false)
+            && (lastRangeDistance.map { now - $0 <= 8 } ?? false)
+            && !rangeIsCharging
+        let next = fresh ? rangeEstimator.estimate(stateOfCharge: num("1.2"), capacityWh: Self.batteryCapacityWh,
+                                                   batteryHealthPercent: num("3.12"),
+                                                   batteryTemperatureC: num("3.2")) : nil
+        if let next, let rangeEstimate,
+           abs(next.kilometers - rangeEstimate.kilometers) < 0.2,
+           abs(next.wattHoursPerKilometer - rangeEstimate.wattHoursPerKilometer) < 0.2 { return }
+        guard next != rangeEstimate else { return }
+        rangeEstimate = next
+        snapshotDirty = true
+        saveSnapshot()
     }
 
     /// Apply the properties carried by an unsolicited device push (change notifications).
@@ -1395,7 +1502,7 @@ final class AppModel: ObservableObject {
         guard force || Date().timeIntervalSince(lastSnapshotSave) > 20 else { return }
         var snap = profile.snapshot ?? ScooterSnapshot()
         if let v = num("1.2") { snap.battery = v }
-        if let v = num("1.7") { snap.range = v }
+        snap.estimatedRangeKm = rangeEstimate?.kilometers
         if let v = num("2.6") { snap.odometer = v }
         if let v = properties["4.5"]?.raw { snap.firmware = v }
         let rides = (1...5).flatMap { properties["6.\($0)"]?.rides ?? [] }

@@ -328,6 +328,10 @@ struct WhiteImageCard: View {
 
 /// Number formatting shared by the screens.
 enum Fmt {
+    static func range(_ distance: Double?) -> String {
+        num(distance, decimals: (distance ?? 0) < 10 ? 1 : 0)
+    }
+
     /// "12" or "12.5" — at most one decimal, none when whole.
     static func num(_ v: Double?, decimals: Int = 1) -> String {
         guard let v = v, v.isFinite else { return "—" }

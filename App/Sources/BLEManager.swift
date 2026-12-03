@@ -26,6 +26,7 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     @Published private(set) var unauthorized = false
     @Published private(set) var isScanning = false
     @Published private(set) var discovered: [DiscoveredScooter] = []
+    @Published private(set) var connectedRSSI: Int?
 
     /// Fires on the main queue when the connected scooter drops (not on a user disconnect).
     let linkLost = PassthroughSubject<UUID, Never>()
@@ -39,6 +40,9 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
     private var active: CBPeripheral?
     private var chars: [UInt16: CBCharacteristic] = [:]
     private var pendingNotify = Set<UInt16>()
+    private var rssiTimer: DispatchSourceTimer?
+    private var pendingRSSI: Int?
+    private var nextRSSIRequest = 0
 
     // rx queue (single consumer: the transport loop)
     private var rxItems: [(UInt16, [UInt8])] = []
@@ -170,6 +174,7 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
 
     /// Resume every waiter (bleQueue only).
     private func failPending(_ error: Error) {
+        stopRSSIMonitoring()
         opId += 1
         connectCont?.resume(throwing: error); connectCont = nil
         readyCont?.resume(throwing: error); readyCont = nil
@@ -178,6 +183,52 @@ final class BLEManager: NSObject, ObservableObject, ChannelLink {
         for write in pendingWrites { write.cont.resume(throwing: error) }
         pendingWrites.removeAll()
         resumeReceiver(with: nil)
+    }
+
+    // MARK: - Connected signal strength
+
+    /// The app enables this only for an authenticated foreground connection.
+    func setRSSIMonitoring(_ enabled: Bool) {
+        bleQueue.async {
+            guard enabled, let peripheral = self.active, peripheral.state == .connected else {
+                self.stopRSSIMonitoring()
+                return
+            }
+            guard self.rssiTimer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: self.bleQueue)
+            self.rssiTimer = timer
+            timer.schedule(deadline: .now(), repeating: .seconds(3), leeway: .milliseconds(200))
+            timer.setEventHandler { [weak self] in self?.requestRSSI() }
+            timer.activate()
+        }
+    }
+
+    private func requestRSSI() {
+        guard rssiTimer != nil, let peripheral = active, peripheral.state == .connected else { return }
+        guard pendingRSSI == nil else { return }
+        nextRSSIRequest &+= 1
+        let request = nextRSSIRequest
+        pendingRSSI = request
+        peripheral.readRSSI()
+        bleQueue.asyncAfter(deadline: .now() + .seconds(1)) { [weak self] in
+            guard let self, self.pendingRSSI == request else { return }
+            self.pendingRSSI = nil
+            self.publishRSSI(nil)
+        }
+    }
+
+    private func stopRSSIMonitoring() {
+        rssiTimer?.cancel()
+        rssiTimer = nil
+        pendingRSSI = nil
+        publishRSSI(nil)
+    }
+
+    private func publishRSSI(_ value: Int?) {
+        publish { [weak self] in
+            guard let self, self.connectedRSSI != value else { return }
+            self.connectedRSSI = value
+        }
     }
 
     // MARK: - ChannelLink
@@ -374,6 +425,13 @@ extension BLEManager: CBCentralManagerDelegate {
 }
 
 extension BLEManager: CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+        guard peripheral === active, peripheral.state == .connected, pendingRSSI != nil else { return }
+        pendingRSSI = nil
+        let value = RSSI.intValue
+        publishRSSI(error == nil && (-127...20).contains(value) ? value : nil)
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === active else { return }
         guard let svc = peripheral.services?.first(where: { $0.uuid == BLEManager.fe95 }) else {
