@@ -13,26 +13,32 @@ struct ScooterAccessory: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            leading
-                .frame(width: 26)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                if !compact, let subtitle = subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+            Button { model.tab = .home } label: {
+                HStack(spacing: 10) {
+                    leading
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        if !compact, let subtitle = subtitle {
+                            Text(subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
                 }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
-            RecordingBadge(archive: model.rideArchive)
+            .buttonStyle(.plain)
+            .accessibilityHint("Open Home")
+            RideCaptureBadge(archive: model.rideArchive) { model.tab = .trips }
             trailing
         }
         .padding(.horizontal, compact ? 10 : 16)
-        .contentShape(Rectangle())
-        .onTapGesture { model.tab = .home }
         .accessibilityElement(children: .contain)
     }
 
@@ -141,20 +147,28 @@ struct ScooterAccessory: View {
     }
 }
 
-private struct RecordingBadge: View {
+private struct RideCaptureBadge: View {
     @ObservedObject var archive: RideArchiveController
+    let openTrips: () -> Void
 
     var body: some View {
         if archive.recordingState == .recording {
-            Image(systemName: "record.circle.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.bad)
-                .accessibilityLabel("Recording ride")
+            badge("Capturing ride", icon: "record.circle.fill", color: Theme.bad)
         } else if archive.recordingState == .paused {
-            Image(systemName: "pause.circle")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.warn)
-                .accessibilityLabel("Ride recording paused")
+            badge("Capture paused", icon: "pause.circle", color: Theme.warn)
+        } else if !archive.drafts.isEmpty {
+            badge("Recent rides", icon: "tray.fill", color: Theme.ink)
         }
+    }
+
+    private func badge(_ title: LocalizedStringKey, icon: String, color: Color) -> some View {
+        Button(action: openTrips) {
+            Label(title, systemImage: icon)
+                .labelStyle(.iconOnly)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(color)
+                .frame(width: 32, height: 34)
+        }
+        .buttonStyle(.plain)
     }
 }

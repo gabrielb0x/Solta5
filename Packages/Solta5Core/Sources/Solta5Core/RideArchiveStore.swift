@@ -6,6 +6,7 @@ public final class RideArchiveStore {
         case alreadyRecording
         case notRecording
         case cannotDeleteActiveRide
+        case cannotSaveActiveRide
         case invalidDate
         case invalidSample
         case invalidArchive
@@ -15,6 +16,7 @@ public final class RideArchiveStore {
             case .alreadyRecording: return "A ride is already being recorded."
             case .notRecording: return "There is no active recording."
             case .cannotDeleteActiveRide: return "Stop recording before deleting this ride."
+            case .cannotSaveActiveRide: return "Finish recording before saving this ride."
             case .invalidDate: return "The recording timestamp is invalid."
             case .invalidSample: return "The reading could not be saved."
             case .invalidArchive: return "This ride archive could not be opened."
@@ -42,13 +44,15 @@ public final class RideArchiveStore {
     private final class Recording {
         let header: Header
         let handle: FileHandle
+        let isDraft: Bool
         var sampleCount = 0
         var lastSampleAt: Date?
         var lastCheckpoint = ProcessInfo.processInfo.systemUptime
 
-        init(header: Header, handle: FileHandle) {
+        init(header: Header, handle: FileHandle, isDraft: Bool) {
             self.header = header
             self.handle = handle
+            self.isDraft = isDraft
         }
     }
 
@@ -76,17 +80,26 @@ public final class RideArchiveStore {
         active.map { summary($0.header, endedAt: nil, sampleCount: $0.sampleCount, interrupted: false) }
     }
 
-    public func archiveURL(for id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString).appendingPathExtension("jsonl")
+    public func archiveURL(for id: UUID, isDraft: Bool = false) -> URL {
+        storageDirectory(isDraft: isDraft).appendingPathComponent(id.uuidString).appendingPathExtension("jsonl")
     }
 
     @discardableResult
-    public func begin(at date: Date = Date()) throws -> RideArchiveSummary {
+    public func begin(at date: Date = Date(), asDraft: Bool = false) throws -> RideArchiveSummary {
         guard active == nil else { throw ArchiveError.alreadyRecording }
         guard date.timeIntervalSinceReferenceDate.isFinite else { throw ArchiveError.invalidDate }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let storage = storageDirectory(isDraft: asDraft)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        #if os(iOS)
+        if asDraft {
+            var draftDirectory = storage
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? draftDirectory.setResourceValues(values)
+        }
+        #endif
         let header = Header(version: Self.version, id: UUID(), startedAt: date)
-        let url = archiveURL(for: header.id)
+        let url = archiveURL(for: header.id, isDraft: asDraft)
         try encoded(.start(header)).write(to: url, options: Self.protected([.withoutOverwriting]))
         let handle = try FileHandle(forWritingTo: url)
         do {
@@ -96,7 +109,7 @@ public final class RideArchiveStore {
             try? handle.close()
             throw error
         }
-        active = Recording(header: header, handle: handle)
+        active = Recording(header: header, handle: handle, isDraft: asDraft)
         return summary(header, endedAt: nil, sampleCount: 0, interrupted: false)
     }
 
@@ -137,33 +150,80 @@ public final class RideArchiveStore {
         try active.handle.write(contentsOf: encoded(.stop(end)))
         try active.handle.synchronize()
         let result = summary(active.header, endedAt: end, sampleCount: active.sampleCount, interrupted: false)
-        cache(result, size: try? fileSize(archiveURL(for: result.id)))
+        cache(result, size: try? fileSize(archiveURL(for: result.id, isDraft: active.isDraft)), isDraft: active.isDraft)
         return result
     }
 
-    /// Reads the closed rides, newest end first. A ride with no footer is recovered as interrupted.
+    /// Reads the saved rides, newest end first. A ride with no footer is recovered as interrupted.
     public func summaries() throws -> [RideArchiveSummary] {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        try summaries(isDraft: false)
+    }
+
+    /// Reads the finished and interrupted automatic captures available for review.
+    public func draftSummaries() throws -> [RideArchiveSummary] {
+        try summaries(isDraft: true).filter { $0.sampleCount > 0 }
+    }
+
+    /// Promotes the archive using one move between directories on the same volume.
+    /// The JSONL stream is authoritative, so the index can be recreated after an interruption.
+    @discardableResult
+    public func saveDraft(id: UUID) throws -> RideArchiveSummary {
+        guard active?.header.id != id else { throw ArchiveError.cannotSaveActiveRide }
+        let source = archiveURL(for: id, isDraft: true)
+        let destination = archiveURL(for: id)
+        let fileManager = FileManager.default
+        if !fileManager.fileExists(atPath: source.path), fileManager.fileExists(atPath: destination.path) {
+            return try indexedSummary(destination, id: id, isDraft: false)
+        }
+        let result = try indexedSummary(source, id: id, isDraft: true)
+        guard result.sampleCount > 0 else { throw ArchiveError.invalidArchive }
+        try fileManager.moveItem(at: source, to: destination)
+        cache(result, size: try? fileSize(destination), isDraft: false)
+        try? Self.removeIfPresent(indexURL(for: id, isDraft: true))
+        return result
+    }
+
+    /// Removes expired or excess drafts. Saved rides and the current capture are exempt.
+    @discardableResult
+    public func pruneDrafts(olderThan cutoff: Date, keepingAtMost maximumCount: Int) throws -> [RideArchiveSummary] {
+        var remaining: [RideArchiveSummary] = []
+        for draft in try summaries(isDraft: true) {
+            if draft.sampleCount > 0, (draft.endedAt ?? draft.startedAt) >= cutoff, remaining.count < maximumCount {
+                remaining.append(draft)
+            } else {
+                try deleteRide(id: draft.id, isDraft: true)
+            }
+        }
+        return remaining
+    }
+
+    /// Visit each usable reading in wire order without retaining the archive in memory.
+    public func readSamples(in id: UUID, isDraft: Bool = false, _ visit: (RideTelemetrySample) throws -> Void) throws {
+        _ = try scan(archiveURL(for: id, isDraft: isDraft), id: id, visit)
+    }
+
+    /// Delete a finished or recovered ride. A retry is safe if a file is already gone.
+    public func deleteRide(id: UUID, isDraft: Bool = false) throws {
+        guard active?.header.id != id else { throw ArchiveError.cannotDeleteActiveRide }
+        try Self.removeIfPresent(indexURL(for: id, isDraft: isDraft))
+        try Self.removeIfPresent(archiveURL(for: id, isDraft: isDraft))
+    }
+
+    private func summaries(isDraft: Bool) throws -> [RideArchiveSummary] {
+        let storage = storageDirectory(isDraft: isDraft)
+        guard FileManager.default.fileExists(atPath: storage.path) else { return [] }
         let files = try FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: .skipsHiddenFiles
+            at: storage, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: .skipsHiddenFiles
         )
         var archives: [RideArchiveSummary] = []
         for url in files where url.pathExtension == "jsonl" {
             guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent), id != active?.header.id,
                   (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { continue }
-            let size = try fileSize(url)
-            if let index = try? decoder.decode(Index.self, from: Data(contentsOf: indexURL(for: id))),
-               index.summary.id == id, index.fileSize == size {
-                archives.append(index.summary)
-            } else {
-                // Cache only finalized or recovered rides. An index is safe to rebuild from the stream.
-                do {
-                    let result = try scan(url, id: id)
-                    cache(result, size: size)
-                    archives.append(result)
-                } catch ArchiveError.invalidArchive {
-                    continue
-                }
+            do {
+                let result = try indexedSummary(url, id: id, isDraft: isDraft)
+                archives.append(result)
+            } catch ArchiveError.invalidArchive {
+                continue
             }
         }
         return archives.sorted {
@@ -175,20 +235,22 @@ public final class RideArchiveStore {
         }
     }
 
-    /// Visit each usable reading in wire order without retaining the archive in memory.
-    public func readSamples(in id: UUID, _ visit: (RideTelemetrySample) throws -> Void) throws {
-        _ = try scan(archiveURL(for: id), id: id, visit)
+    private func indexedSummary(_ url: URL, id: UUID, isDraft: Bool) throws -> RideArchiveSummary {
+        let size = try fileSize(url)
+        if let index = try? decoder.decode(Index.self, from: Data(contentsOf: indexURL(for: id, isDraft: isDraft))),
+           index.summary.id == id, index.fileSize == size {
+            return index.summary
+        }
+        let result = try scan(url, id: id)
+        cache(result, size: size, isDraft: isDraft)
+        return result
     }
 
-    /// Delete a finished or recovered ride. A retry is safe if a file is already gone.
-    public func deleteRide(id: UUID) throws {
-        guard active?.header.id != id else { throw ArchiveError.cannotDeleteActiveRide }
-        for url in [indexURL(for: id), archiveURL(for: id)] {
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
-                continue
-            }
+    private static func removeIfPresent(_ url: URL) throws {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            return
         }
     }
 
@@ -261,17 +323,21 @@ public final class RideArchiveStore {
                            sampleCount: sampleCount, isInterrupted: interrupted)
     }
 
-    private func indexURL(for id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString).appendingPathExtension("index.json")
+    private func storageDirectory(isDraft: Bool) -> URL {
+        isDraft ? directory.appendingPathComponent("Drafts", isDirectory: true) : directory
+    }
+
+    private func indexURL(for id: UUID, isDraft: Bool) -> URL {
+        storageDirectory(isDraft: isDraft).appendingPathComponent(id.uuidString).appendingPathExtension("index.json")
     }
 
     private func fileSize(_ url: URL) throws -> Int? {
         try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
     }
 
-    private func cache(_ summary: RideArchiveSummary, size: Int?) {
+    private func cache(_ summary: RideArchiveSummary, size: Int?, isDraft: Bool) {
         guard let size, let bytes = try? encoder.encode(Index(fileSize: size, summary: summary)) else { return }
-        try? bytes.write(to: indexURL(for: summary.id), options: Self.protected([.atomic]))
+        try? bytes.write(to: indexURL(for: summary.id, isDraft: isDraft), options: Self.protected([.atomic]))
     }
 
     private static func protected(_ options: Data.WritingOptions) -> Data.WritingOptions {

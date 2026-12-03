@@ -134,6 +134,13 @@ final class AppModel: ObservableObject {
     @Published var backgroundReadings: Bool {
         didSet { UserDefaults.standard.set(backgroundReadings, forKey: AppModel.backgroundReadingsKey) }
     }
+    @Published var autoRideCapture: Bool {
+        didSet {
+            guard oldValue != autoRideCapture else { return }
+            UserDefaults.standard.set(autoRideCapture, forKey: Self.autoRideCaptureKey)
+            if !autoRideCapture { closeRideCapture() }
+        }
+    }
     /// Read-only results from the developer raw-property explorer, newest first.
     @Published private(set) var probeLog: [ProbeReading] = []
     /// BLE chip model + firmware, read from the info channel at connect.
@@ -174,6 +181,10 @@ final class AppModel: ObservableObject {
     private var isInBackground = false
     private var lastAuthenticatedPeripheralID: UUID?
     private var recordingPeripheralID: UUID?
+    private var rideMotion = RideCaptureMotion()
+    private var ridePreRoll: [(uptime: TimeInterval, sample: RideTelemetrySample)] = []
+    private var rideLinkLostAt: (uptime: TimeInterval, date: Date)?
+    private var rideLinkTimeout: Task<Void, Never>?
     #if canImport(UIKit)
     private var archiveFlushTask: UIBackgroundTaskIdentifier = .invalid
     private var archiveFlushGeneration = 0
@@ -190,6 +201,8 @@ final class AppModel: ObservableObject {
     private static let developerModeKey = "solta5.developerMode"
     private static let livePushKey = "solta5.livePush"
     private static let backgroundReadingsKey = "solta5.backgroundReadings"
+    private static let autoRideCaptureKey = "solta5.autoRideCapture"
+    private static let rideLinkGrace: TimeInterval = 20
 
     /// Fields to populate first in the slower rotation.
     private static let priorityKeys: [(Int, Int)] = [
@@ -205,6 +218,7 @@ final class AppModel: ObservableObject {
         developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
         livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? true
         backgroundReadings = defaults.object(forKey: AppModel.backgroundReadingsKey) as? Bool ?? true
+        autoRideCapture = defaults.object(forKey: AppModel.autoRideCaptureKey) as? Bool ?? true
         loadProfiles()
         restoreCloudSession()
         cloud.onLog = { [weak self] line in
@@ -575,7 +589,7 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        if rideArchive.sessionOpen, recordingPeripheralID != device.id { stopRideRecording() }
+        if rideArchive.sessionOpen, recordingPeripheralID != device.id { closeRideCapture() }
         var profile = profile
         profile.id = device.id.uuidString             // the peripheral id can change (new phone, reset)
         if profile.mac == nil { profile.mac = device.mac }
@@ -627,6 +641,10 @@ final class AppModel: ObservableObject {
             lastAuthenticatedPeripheralID = device.id
             autoConnectAttempts[device.id] = nil
             setStatus(.ready, L10n.text("Connected"))
+            expireDisconnectedRide()
+            clearRideLinkTimeout()
+            rideMotion = RideCaptureMotion()
+            ridePreRoll.removeAll(keepingCapacity: true)
             rideArchive.setLinkReady(recordingPeripheralID == device.id)
             addEvent("Connected to \(profile.name)")
             startPolling(client)
@@ -651,7 +669,8 @@ final class AppModel: ObservableObject {
     func disconnect() {
         autoConnectSuppressed = true      // don't jump straight back in after a manual disconnect
         lastAuthenticatedPeripheralID = nil
-        stopRideRecording()
+        closeRideCapture()
+        rideMotion = RideCaptureMotion()
         tearDownSession()
         ble.disconnect()
         setStatus(.idle, "")
@@ -683,6 +702,14 @@ final class AppModel: ObservableObject {
     private func handleLinkLost(_ id: UUID) {
         guard [.connecting, .login, .ready].contains(phase), id.uuidString == currentProfile?.id else { return }
         tearDownSession()
+        ridePreRoll.removeAll(keepingCapacity: true)
+        if rideArchive.sessionOpen, rideLinkLostAt == nil {
+            rideLinkLostAt = (ProcessInfo.processInfo.systemUptime, Date())
+            rideLinkTimeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(Self.rideLinkGrace)) } catch { return }
+                self?.expireDisconnectedRide()
+            }
+        }
         setStatus(.idle, "")
         notice = L10n.format("Connection to %@ lost — reconnecting when it's back in range.",
                              currentProfile?.name ?? L10n.text("the scooter"))
@@ -698,6 +725,8 @@ final class AppModel: ObservableObject {
         case .active:
             sceneIsActive = true
             isInBackground = false
+            expireDisconnectedRide()
+            finishStationaryRide(at: ProcessInfo.processInfo.systemUptime)
             rideArchive.refresh()
             resumeDiscovery()
         case .background:
@@ -738,16 +767,44 @@ final class AppModel: ObservableObject {
     #endif
 
     func startRideRecording() {
-        guard phase == .ready, !isInBackground, rideArchive.recordingState == .idle,
-              let id = currentProfile.flatMap({ UUID(uuidString: $0.id) }) else { return }
-        recordingPeripheralID = id
-        rideArchive.start()
+        guard !autoRideCapture, !isInBackground else { return }
+        openRideCapture(now: Date(), preRoll: [])
     }
 
-    func stopRideRecording() {
-        rideArchive.stop()
+    func finishAutomaticRide() {
+        rideMotion.finishByRequest()
+        closeRideCapture()
+    }
+
+    private func openRideCapture(now: Date, preRoll: [RideTelemetrySample]) {
+        guard phase == .ready, let id = currentProfile.flatMap({ UUID(uuidString: $0.id) }),
+              rideArchive.start(at: preRoll.first?.recordedAt ?? now, preRoll: preRoll) else { return }
+        recordingPeripheralID = id
+        ridePreRoll.removeAll(keepingCapacity: true)
+    }
+
+    private func closeRideCapture(at date: Date = Date()) {
+        rideArchive.stop(at: date)
         recordingPeripheralID = nil
+        ridePreRoll.removeAll(keepingCapacity: true)
+        clearRideLinkTimeout()
         if isInBackground { resumeDiscovery() }
+    }
+
+    private func finishStationaryRide(at uptime: TimeInterval) {
+        if rideArchive.sessionOpen, rideMotion.shouldFinish(at: uptime) { closeRideCapture() }
+    }
+
+    private func expireDisconnectedRide() {
+        guard let loss = rideLinkLostAt,
+              ProcessInfo.processInfo.systemUptime - loss.uptime >= Self.rideLinkGrace else { return }
+        closeRideCapture(at: loss.date)
+    }
+
+    private func clearRideLinkTimeout() {
+        rideLinkTimeout?.cancel()
+        rideLinkTimeout = nil
+        rideLinkLostAt = nil
     }
 
     private func resumeDiscovery() {
@@ -939,6 +996,7 @@ final class AppModel: ObservableObject {
             guard plan == currentPollPlan else { continue }
 
             let now = ProcessInfo.processInfo.systemUptime
+            finishStationaryRide(at: now)
             telemetrySchedule?.setRideMode(plan == .foreground && (rideMode || tab == .performance || rideArchive.sessionOpen), at: now)
             if refreshAll, plan == .foreground {
                 refreshAll = false
@@ -958,7 +1016,7 @@ final class AppModel: ObservableObject {
                 default: outcome = .value
                 }
                 telemetrySchedule?.finish(read, started: now, finished: ProcessInfo.processInfo.systemUptime, outcome: outcome)
-                if result?.num != nil, statusMessage == "Connected" { statusMessage = "Live" }
+                if result?.num != nil, statusMessage == L10n.text("Connected") { statusMessage = L10n.text("Live") }
             case .listen(let ms):
                 await listen(spec, milliseconds: ms, generation: gen)
             }
@@ -1050,14 +1108,41 @@ final class AppModel: ObservableObject {
     }
 
     private func recordRideProperty(_ property: Spec.ParsedObject, includeLiveEstimates: Bool = false) {
-        guard rideArchive.acceptsSamples else { return }
+        guard phase == .ready, (autoRideCapture || rideArchive.acceptsSamples),
+              property.siid != 6, !(property.siid == 3 && property.piid == 9) else { return }
         let reading = liveTelemetry.reading
         let derived = includeLiveEstimates ? RideTelemetryDerived(
             batteryWatts: reading.electricalWatts, powerDirectionKnown: reading.powerDirectionKnown,
             averageSpeedKph: reading.speed.map { $0 / unitMult }, estimatedHeatLossWatts: reading.estimatedHeatLossWatts,
             estimatedTemperatureRiseCelsius: reading.estimatedTemperatureRiseCelsius
         ) : nil
-        if let sample = RideTelemetrySample(property: property, derived: derived) { rideArchive.record(sample) }
+        guard let sample = RideTelemetrySample(property: property, derived: derived) else { return }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        finishStationaryRide(at: uptime)
+        if let value = sample.normalizedNumber {
+            switch sample.propertyKey {
+            case Self.movingKey:
+                if case .boolean(let moving) = sample.value {
+                    rideMotion.noteState(moving ? 2 : 0, at: uptime)
+                } else {
+                    rideMotion.noteState(value, at: uptime)
+                }
+            case "2.1": rideMotion.noteSpeed(kph: value, at: uptime)
+            default: break
+            }
+        }
+        if rideArchive.acceptsSamples {
+            rideArchive.record(sample)
+        } else if autoRideCapture {
+            let expired = ridePreRoll.prefix { uptime - $0.uptime > 15 }.count
+            let overflow = max(0, ridePreRoll.count - 383)
+            let removeCount = max(expired, overflow)
+            if removeCount > 0 { ridePreRoll.removeFirst(removeCount) }
+            ridePreRoll.append((uptime, sample))
+            if rideMotion.canStartRide {
+                openRideCapture(now: sample.recordedAt, preRoll: ridePreRoll.map(\.sample))
+            }
+        }
     }
 
     // MARK: - Device info (BLE chip, no login)

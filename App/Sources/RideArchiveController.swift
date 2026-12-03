@@ -15,21 +15,23 @@ struct RideRecording: Sendable {
 @MainActor
 final class RideArchiveController: ObservableObject {
     @Published private(set) var recordings: [RideArchiveSummary] = []
+    @Published private(set) var drafts: [RideArchiveSummary] = []
     @Published private(set) var recordingState: RideRecordingState = .idle
     @Published private(set) var errorMessage: String?
 
     private enum Work: Sendable {
         case index, start(Date), append(RideTelemetrySample), checkpoint(Int?), stop(Date)
-        case delete(UUID, CheckedContinuation<Void, Error>)
+        case delete(UUID, Bool, CheckedContinuation<Void, Error>)
+        case save(UUID, CheckedContinuation<Void, Error>)
     }
 
     private enum ArchiveError: LocalizedError {
-        case missingRide, deletingRide, storageBusy
+        case missingRide, changingRide, storageBusy
 
         var errorDescription: String? {
             switch self {
             case .missingRide: "This saved ride could not be found."
-            case .deletingRide: "This ride is being deleted."
+            case .changingRide: "This ride is already being updated."
             case .storageBusy: "Recording stopped because the phone could not save readings fast enough."
             }
         }
@@ -41,7 +43,7 @@ final class RideArchiveController: ObservableObject {
     private var linkReady = false
     private var queuedSamples = 0
     private var indexPending = false
-    private var pendingDeletion: Set<UUID> = []
+    private var pendingChanges: Set<UUID> = []
     private var checkpointSequence = 0
     private var checkpointCallbacks: [Int: () -> Void] = [:]
 
@@ -57,9 +59,10 @@ final class RideArchiveController: ObservableObject {
                     switch request {
                     case .index:
                         let rides = try store.summaries()
-                        await self?.updateIndex(rides)
+                        let drafts = try Self.recentDrafts(in: store)
+                        await self?.updateIndex(rides, drafts: drafts)
                     case .start(let date):
-                        _ = try store.begin(at: date)
+                        _ = try store.begin(at: date, asDraft: true)
                         accepting = true
                         await self?.didStart()
                     case .append(let sample):
@@ -71,24 +74,28 @@ final class RideArchiveController: ObservableObject {
                     case .stop(let date):
                         accepting = false
                         _ = try store.finish(at: date)
-                        let rides = try store.summaries()
-                        await self?.didStop(rides)
-                    case .delete(let id, let completion):
-                        try store.deleteRide(id: id)
-                        await self?.didDelete(id)
+                        let drafts = try Self.recentDrafts(in: store)
+                        await self?.didStop(drafts)
+                    case .delete(let id, let isDraft, let completion):
+                        try store.deleteRide(id: id, isDraft: isDraft)
+                        await self?.didDelete(id, isDraft: isDraft)
+                        completion.resume()
+                    case .save(let id, let completion):
+                        let saved = try store.saveDraft(id: id)
+                        await self?.didSave(saved)
                         completion.resume()
                     }
                 } catch {
                     switch request {
                     case .index:
                         await self?.indexFailed(error)
-                    case .delete(_, let completion):
+                    case .delete(_, _, let completion), .save(_, let completion):
                         completion.resume(throwing: error)
                     case .stop:
                         // Recover the durable portion if the footer or index could not be written.
                         store = RideArchiveStore(directory: location)
-                        let rides = try? store.summaries()
-                        await self?.didStop(rides)
+                        let drafts = try? Self.recentDrafts(in: store)
+                        await self?.didStop(drafts)
                         await self?.displayError(error)
                     case .start, .append, .checkpoint:
                         accepting = false
@@ -115,12 +122,15 @@ final class RideArchiveController: ObservableObject {
 
     var acceptsSamples: Bool { sessionOpen && linkReady }
 
-    func start() {
-        guard recordingState == .idle, worker != nil else { return }
+    @discardableResult
+    func start(at date: Date = Date(), preRoll: [RideTelemetrySample] = []) -> Bool {
+        guard recordingState == .idle, worker != nil else { return false }
         errorMessage = nil
         linkReady = true
         recordingState = .starting
-        queue.yield(.start(Date()))
+        queue.yield(.start(date))
+        for sample in preRoll { record(sample) }
+        return true
     }
 
     func refresh() {
@@ -162,19 +172,19 @@ final class RideArchiveController: ObservableObject {
         queue.yield(.checkpoint(callbackID))
     }
 
-    func stop() {
+    func stop(at date: Date = Date()) {
         guard sessionOpen else { return }
         recordingState = .saving
-        queue.yield(.stop(Date()))
+        queue.yield(.stop(date))
     }
 
-    func loadRide(id: UUID) async throws -> RideRecording {
-        let summary = try savedRide(id: id)
+    func loadRide(id: UUID, isDraft: Bool = false) async throws -> RideRecording {
+        let summary = try ride(id: id, isDraft: isDraft)
         let location = directory
         let loader = Task.detached(priority: .utility) {
             let store = RideArchiveStore(directory: location)
             var samples: [RideTelemetrySample] = []
-            try store.readSamples(in: id) { sample in
+            try store.readSamples(in: id, isDraft: isDraft) { sample in
                 try Task.checkCancellation()
                 samples.append(sample)
             }
@@ -185,23 +195,31 @@ final class RideArchiveController: ObservableObject {
         } onCancel: {
             loader.cancel()
         }
-        _ = try savedRide(id: id)
+        _ = try ride(id: id, isDraft: isDraft)
         return recording
     }
 
-    func deleteRide(id: UUID) async throws {
-        _ = try savedRide(id: id)
-        pendingDeletion.insert(id)
-        defer { pendingDeletion.remove(id) }
+    func deleteRide(id: UUID, isDraft: Bool = false) async throws {
+        try await changeRide(id: id, isDraft: isDraft) { .delete(id, isDraft, $0) }
+    }
+
+    func saveDraft(id: UUID) async throws {
+        try await changeRide(id: id, isDraft: true) { .save(id, $0) }
+    }
+
+    private func changeRide(id: UUID, isDraft: Bool, _ work: (CheckedContinuation<Void, Error>) -> Work) async throws {
+        _ = try ride(id: id, isDraft: isDraft)
+        pendingChanges.insert(id)
+        defer { pendingChanges.remove(id) }
         try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
-            if case .terminated = queue.yield(.delete(id, completion)) {
+            if case .terminated = queue.yield(work(completion)) {
                 completion.resume(throwing: ArchiveError.missingRide)
             }
         }
     }
 
     func exportRide(id: UUID) async throws -> URL {
-        let summary = try savedRide(id: id)
+        let summary = try ride(id: id, isDraft: false)
         let location = directory
         let exporter = Task.detached(priority: .utility) {
             let fileManager = FileManager.default
@@ -244,7 +262,7 @@ final class RideArchiveController: ObservableObject {
         }
         do {
             try Task.checkCancellation()
-            _ = try savedRide(id: id)
+            _ = try ride(id: id, isDraft: false)
             return destination
         } catch {
             Self.removeExport(destination)
@@ -259,19 +277,31 @@ final class RideArchiveController: ObservableObject {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func savedRide(id: UUID) throws -> RideArchiveSummary {
-        guard !pendingDeletion.contains(id) else { throw ArchiveError.deletingRide }
-        guard let summary = recordings.first(where: { $0.id == id }) else { throw ArchiveError.missingRide }
+    private func ride(id: UUID, isDraft: Bool) throws -> RideArchiveSummary {
+        guard !pendingChanges.contains(id) else { throw ArchiveError.changingRide }
+        guard let summary = (isDraft ? drafts : recordings).first(where: { $0.id == id }) else {
+            throw ArchiveError.missingRide
+        }
         return summary
     }
 
-    private func didDelete(_ id: UUID) {
-        recordings.removeAll { $0.id == id }
+    private func didDelete(_ id: UUID, isDraft: Bool) {
+        if isDraft { drafts.removeAll { $0.id == id } }
+        else { recordings.removeAll { $0.id == id } }
     }
 
-    private func updateIndex(_ rides: [RideArchiveSummary]) {
+    private func didSave(_ ride: RideArchiveSummary) {
+        drafts.removeAll { $0.id == ride.id }
+        recordings.removeAll { $0.id == ride.id }
+        let endedAt = ride.endedAt ?? ride.startedAt
+        let index = recordings.firstIndex { ($0.endedAt ?? $0.startedAt) < endedAt } ?? recordings.endIndex
+        recordings.insert(ride, at: index)
+    }
+
+    private func updateIndex(_ rides: [RideArchiveSummary], drafts recent: [RideArchiveSummary]) {
         indexPending = false
         if recordings != rides { recordings = rides }
+        if drafts != recent { drafts = recent }
     }
 
     private func indexFailed(_ error: Error) {
@@ -289,13 +319,17 @@ final class RideArchiveController: ObservableObject {
         if let id { checkpointCallbacks.removeValue(forKey: id)?() }
     }
 
-    private func didStop(_ rides: [RideArchiveSummary]?) {
-        if let rides { recordings = rides }
+    private func didStop(_ recent: [RideArchiveSummary]?) {
+        if let recent, drafts != recent { drafts = recent }
         recordingState = .idle
         linkReady = false
     }
 
     private func displayError(_ error: Error) { errorMessage = L10n.text(error.localizedDescription) }
+
+    nonisolated private static func recentDrafts(in store: RideArchiveStore) throws -> [RideArchiveSummary] {
+        try store.pruneDrafts(olderThan: Date().addingTimeInterval(-7 * 86_400), keepingAtMost: 12)
+    }
 
     private func handleWriteFailure(_ error: Error) {
         linkReady = false

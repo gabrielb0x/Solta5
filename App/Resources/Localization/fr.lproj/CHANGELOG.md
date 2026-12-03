@@ -1,5 +1,13 @@
 # Nouveautés
 
+## [2.1.0] — 2026-12-03
+
+### Trajets et réglages
+
+- Solta5 commence à enregistrer dès que la trottinette connectée se déplace et garde aussi quelques secondes avant le départ. Terminez la capture vous-même ou laissez l’app la terminer après un arrêt ou une perte de connexion.
+- Dans **Trajets → Trajets récents**, consultez, sauvegardez ou ignorez une capture. Solta5 garde jusqu’à 12 trajets récents sur l’iPhone pendant sept jours maximum. Les trajets sauvegardés ont leur propre rubrique.
+- La connexion, la conduite, la gestion des trottinettes et du compte, la sécurité et les diagnostics ont chacun leur écran de réglages. La capture automatique est activée par défaut et peut être désactivée dans les réglages de conduite.
+
 ## [2.0.0] — 2026-12-01
 
 ### Graphiques et langue

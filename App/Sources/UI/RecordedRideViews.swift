@@ -3,155 +3,203 @@ import Solta5Core
 import SwiftUI
 import UIKit
 
-struct RecordedRidesCard: View {
+struct RideCaptureCard: View {
     @ObservedObject var archive: RideArchiveController
+    let automatic: Bool
     let connected: Bool
     let start: () -> Void
-    let stop: () -> Void
+    let finish: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            GroupTitle(title: "Ride recordings", detail: nil)
-            VStack(alignment: .leading, spacing: 14) {
-                recordingControls
-                if let error = archive.errorMessage {
-                    Label(L10n.text(error), systemImage: "exclamationmark.triangle")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.warn)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Divider()
-                if let latest = archive.recordings.first {
-                    NavigationLink {
-                        RecordedRideDetailView(archive: archive, summary: latest)
-                    } label: {
-                        RecordedRideRow(summary: latest)
-                    }
-                    .buttonStyle(.plain)
-
-                    if archive.recordings.count > 1 {
-                        NavigationLink {
-                            RecordedRideArchiveView(archive: archive)
-                        } label: {
-                            Label("View all recordings", systemImage: "list.bullet.rectangle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .glassButton()
-                    }
-                } else {
-                    Text("Saved recordings appear here and can be reopened offline.")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.dim)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            recordingControls
+            if let error = archive.errorMessage {
+                Label(L10n.text(error), systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .card()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 
     @ViewBuilder
     private var recordingControls: some View {
         switch archive.recordingState {
         case .idle:
-            Button(action: start) {
-                Label("Start recording", systemImage: "record.circle")
-            }
-            .glassButton(prominent: true)
-            .disabled(!connected)
-            if !connected {
-                Text("Connect your scooter to start recording.")
-                    .font(.footnote)
+            if automatic {
+                status("Automatic ride capture", icon: "waveform.path", color: Theme.ink)
+                Text(connected
+                     ? "Your next ride starts capturing when you move."
+                     : "Connect your scooter to capture your next ride.")
+                    .font(.subheadline)
                     .foregroundStyle(Theme.dim)
+            } else {
+                status("Manual ride capture", icon: "waveform.path", color: Theme.ink)
+                if connected {
+                    Button("Start recording", systemImage: "record.circle", action: start)
+                        .glassButton(prominent: true)
+                } else {
+                    Text("Connect your scooter to start recording.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.dim)
+                }
             }
         case .starting:
             ProgressView("Starting recording…")
         case .recording:
-            Label("Recording", systemImage: "record.circle.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.bad)
-            Text("Readings are saved as the phone receives them, including in the background when iOS delivers Bluetooth updates.")
-                .font(.footnote)
+            status("Capturing ride", icon: "record.circle.fill", color: Theme.bad)
+            Text("You can keep this ride after reviewing its readings.")
+                .font(.subheadline)
                 .foregroundStyle(Theme.dim)
-            stopButton
+            finishButton
         case .paused:
-            Label("Recording paused", systemImage: "pause.circle")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.warn)
-            Text("Reconnect to resume or save the readings collected so far.")
-                .font(.footnote)
+            status("Capture paused", icon: "pause.circle", color: Theme.warn)
+            Text("Reconnect to continue or review the readings captured so far.")
+                .font(.subheadline)
                 .foregroundStyle(Theme.dim)
-            stopButton
+            finishButton
         case .saving:
-            ProgressView("Saving recording…")
+            ProgressView("Preparing ride for review…")
         }
     }
 
-    private var stopButton: some View {
-        Button(action: stop) {
-            Label("Stop and save", systemImage: "stop.circle")
-        }
-        .glassButton(prominent: true)
+    private func status(_ title: LocalizedStringKey, icon: String, color: Color) -> some View {
+        Label(title, systemImage: icon)
+            .font(.headline)
+            .foregroundStyle(color)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var finishButton: some View {
+        Button("Finish and review", systemImage: "stop.circle", action: finish)
+            .glassButton()
     }
 }
 
-private struct RecordedRideArchiveView: View {
+struct RideLibraryLinks: View {
     @ObservedObject var archive: RideArchiveController
+
+    var body: some View {
+        NavigationLink(value: TripsDestination.library(.recent)) {
+            TripsMenuLabel("Recent rides", subtitle: "Choose which rides to keep.", icon: "tray",
+                           count: archive.drafts.count)
+        }
+        .buttonStyle(.plain)
+
+        NavigationLink(value: TripsDestination.library(.saved)) {
+            TripsMenuLabel("Saved rides", subtitle: "View charts and export your rides.", icon: "archivebox",
+                           count: archive.recordings.count)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+enum RideLibrary: Hashable {
+    case recent, saved
+
+    var isDraft: Bool { self == .recent }
+    var title: LocalizedStringKey { isDraft ? "Recent rides" : "Saved rides" }
+    var deleteTitle: LocalizedStringKey { isDraft ? "Discard ride" : "Delete recording" }
+    var confirmationTitle: LocalizedStringKey { isDraft ? "Discard this ride?" : "Delete recorded ride?" }
+    var confirmationMessage: LocalizedStringKey {
+        isDraft
+            ? "The captured readings for this ride will be removed from this iPhone."
+            : "The saved readings for this ride will be removed from this iPhone."
+    }
+}
+
+struct RideArchiveLibraryView: View {
+    private enum Action: Equatable {
+        case save(UUID)
+        case delete(UUID)
+    }
+
+    @ObservedObject var archive: RideArchiveController
+    let library: RideLibrary
     @State private var deletionCandidate: RideArchiveSummary?
-    @State private var pendingDeletion: UUID?
-    @State private var deletionError: String?
+    @State private var action: Action?
+    @State private var actionError: String?
+
+    private var rides: [RideArchiveSummary] { library.isDraft ? archive.drafts : archive.recordings }
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 10) {
-                ForEach(archive.recordings) { summary in
-                    NavigationLink {
-                        RecordedRideDetailView(archive: archive, summary: summary)
-                    } label: {
+                if library.isDraft {
+                    Text("The last 12 rides stay here for up to 7 days. Save a ride to keep its readings.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
+                    if archive.recordingState == .saving {
+                        ProgressView("Preparing ride for review…")
+                            .frame(maxWidth: .infinity)
+                            .card(14)
+                    }
+                }
+                ForEach(rides) { summary in
+                    NavigationLink(value: TripsDestination.recordedRide(summary.id, library)) {
                         RecordedRideRow(summary: summary)
                             .card(14)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
-                        Button("Delete recording", systemImage: "trash", role: .destructive) {
+                        if library.isDraft {
+                            Button("Save ride", systemImage: "archivebox") { action = .save(summary.id) }
+                                .disabled(action != nil)
+                        }
+                        Button(library.deleteTitle, systemImage: "trash", role: .destructive) {
                             deletionCandidate = summary
                         }
-                        .disabled(pendingDeletion != nil)
+                        .disabled(action != nil)
                     }
                 }
-                if archive.recordings.isEmpty {
-                    ContentUnavailableView("No recordings", systemImage: "list.bullet.rectangle")
+                if rides.isEmpty, !library.isDraft || archive.recordingState != .saving {
+                    ContentUnavailableView(
+                        library.isDraft ? "No rides to review" : "No saved rides",
+                        systemImage: library.isDraft ? "tray" : "archivebox",
+                        description: Text(library.isDraft
+                                          ? "Finished rides appear here."
+                                          : "Save a recent ride to keep it here.")
+                    )
                 }
             }
             .frame(maxWidth: 680)
             .padding(16)
             .frame(maxWidth: .infinity)
         }
-        .navigationTitle("Ride recordings")
+        .navigationTitle(library.title)
+        .navigationBarTitleDisplayMode(.inline)
         .background(Theme.background)
-        .confirmationDialog("Delete recorded ride?", isPresented: Binding(
+        .confirmationDialog(library.confirmationTitle, isPresented: Binding(
             get: { deletionCandidate != nil },
             set: { if !$0 { deletionCandidate = nil } }
         ), titleVisibility: .visible, presenting: deletionCandidate) { summary in
-            Button("Delete recording", role: .destructive) { pendingDeletion = summary.id }
+            Button(library.deleteTitle, role: .destructive) { action = .delete(summary.id) }
             Button("Cancel", role: .cancel) { }
         } message: { _ in
-            Text("The saved readings for this ride will be removed from this iPhone.")
+            Text(library.confirmationMessage)
         }
-        .alert("Couldn’t delete recording", isPresented: Binding(
-            get: { deletionError != nil }, set: { if !$0 { deletionError = nil } }
+        .alert("Ride action failed", isPresented: Binding(
+            get: { actionError != nil }, set: { if !$0 { actionError = nil } }
         )) {
             Button("OK", role: .cancel) { }
         } message: {
-            Text(L10n.text(deletionError ?? ""))
+            Text(L10n.text(actionError ?? ""))
         }
-        .task(id: pendingDeletion) {
-            guard let id = pendingDeletion else { return }
+        .task(id: action) {
+            guard let action else { return }
+            defer { self.action = nil }
             do {
-                try await archive.deleteRide(id: id)
+                switch action {
+                case .save(let id): try await archive.saveDraft(id: id)
+                case .delete(let id): try await archive.deleteRide(id: id, isDraft: library.isDraft)
+                }
             } catch {
-                if !Task.isCancelled { deletionError = error.localizedDescription }
+                if !Task.isCancelled { actionError = error.localizedDescription }
             }
-            pendingDeletion = nil
         }
     }
 }
@@ -186,7 +234,7 @@ private struct RecordedRideRow: View {
     }
 }
 
-private struct RecordedRideDetailView: View {
+struct RecordedRideDetailView: View {
     private enum Content {
         case loading
         case loaded(RideRecording, RecordedRideOverview)
@@ -194,11 +242,13 @@ private struct RecordedRideDetailView: View {
     }
 
     private enum Action: Equatable {
+        case save
         case export
         case delete
 
         var progressText: String {
             switch self {
+            case .save: return "Saving ride…"
             case .export: return "Preparing export…"
             case .delete: return "Deleting recording…"
             }
@@ -206,8 +256,9 @@ private struct RecordedRideDetailView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    let archive: RideArchiveController
-    let summary: RideArchiveSummary
+    @ObservedObject var archive: RideArchiveController
+    let id: UUID
+    let library: RideLibrary
     @State private var content: Content = .loading
     @State private var loadAttempt = 0
     @State private var action: Action?
@@ -215,6 +266,11 @@ private struct RecordedRideDetailView: View {
     @State private var confirmDeletion = false
     @State private var shareItem: RecordedRideShareItem?
     @State private var pendingExportCleanup: URL?
+
+    private var currentLibrary: RideLibrary {
+        if library.isDraft, archive.recordings.contains(where: { $0.id == id }) { return .saved }
+        return library
+    }
 
     var body: some View {
         Group {
@@ -228,21 +284,25 @@ private struct RecordedRideDetailView: View {
                 ContentUnavailableView {
                     Label("Recording unavailable", systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text("The saved readings could not be opened.")
+                    Text("The readings could not be opened.")
                 } actions: {
                     Button("Try again") { loadAttempt += 1 }
                         .glassButton(prominent: true)
                 }
             }
         }
-        .navigationTitle("Recorded ride")
+        .navigationTitle(currentLibrary.isDraft ? "Review ride" : "Recorded ride")
         .navigationBarTitleDisplayMode(.inline)
         .background(Theme.background)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button("Export ride", systemImage: "square.and.arrow.up") { action = .export }
-                    Button("Delete recording", systemImage: "trash", role: .destructive) { confirmDeletion = true }
+                    if currentLibrary.isDraft {
+                        Button("Save ride", systemImage: "archivebox") { action = .save }
+                    } else {
+                        Button("Export ride", systemImage: "square.and.arrow.up") { action = .export }
+                    }
+                    Button(currentLibrary.deleteTitle, systemImage: "trash", role: .destructive) { confirmDeletion = true }
                 } label: {
                     Label("Ride actions", systemImage: "ellipsis.circle")
                 }
@@ -256,11 +316,11 @@ private struct RecordedRideDetailView: View {
                     .padding(.horizontal, 16)
             }
         }
-        .confirmationDialog("Delete recorded ride?", isPresented: $confirmDeletion, titleVisibility: .visible) {
-            Button("Delete recording", role: .destructive) { action = .delete }
+        .confirmationDialog(currentLibrary.confirmationTitle, isPresented: $confirmDeletion, titleVisibility: .visible) {
+            Button(currentLibrary.deleteTitle, role: .destructive) { action = .delete }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("The saved readings for this ride will be removed from this iPhone.")
+            Text(currentLibrary.confirmationMessage)
         }
         .alert("Ride action failed", isPresented: Binding(
             get: { actionError != nil }, set: { if !$0 { actionError = nil } }
@@ -292,6 +352,12 @@ private struct RecordedRideDetailView: View {
                             .font(.footnote)
                             .foregroundStyle(Theme.warn)
                     }
+                    if currentLibrary.isDraft {
+                        Button("Save ride", systemImage: "archivebox") { action = .save }
+                            .glassButton(prominent: true)
+                            .disabled(action != nil)
+                            .padding(.top, 6)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card()
@@ -322,7 +388,7 @@ private struct RecordedRideDetailView: View {
     private func load() async {
         content = .loading
         do {
-            let ride = try await archive.loadRide(id: summary.id)
+            let ride = try await archive.loadRide(id: id, isDraft: currentLibrary.isDraft)
             let samples = ride.samples
             let summary = ride.summary
             let job = Task.detached(priority: .userInitiated) {
@@ -345,8 +411,10 @@ private struct RecordedRideDetailView: View {
         defer { self.action = nil }
         do {
             switch action {
+            case .save:
+                try await archive.saveDraft(id: id)
             case .export:
-                let url = try await archive.exportRide(id: summary.id)
+                let url = try await archive.exportRide(id: id)
                 guard !Task.isCancelled else {
                     RideArchiveController.removeExport(url)
                     return
@@ -354,7 +422,7 @@ private struct RecordedRideDetailView: View {
                 pendingExportCleanup = url
                 shareItem = RecordedRideShareItem(url: url)
             case .delete:
-                try await archive.deleteRide(id: summary.id)
+                try await archive.deleteRide(id: id, isDraft: currentLibrary.isDraft)
                 if !Task.isCancelled { dismiss() }
             }
         } catch {

@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0] — 2026-12-03
+
+### Trips and settings
+
+- Solta5 starts capturing when the connected scooter moves, including a short lead-in. Finish and review a ride yourself or let the app finish it after a stop or a lost connection.
+- Open **Trips → Recent rides** to review, save, or discard a capture. Solta5 keeps up to 12 recent rides on the phone for up to seven days. Saved rides remain in their own library.
+- Settings group connection, ride behavior, scooter and account management, security, and diagnostics into separate screens. Automatic capture is on by default and can be turned off in ride settings.
+
 ## [2.0.0] — 2026-12-01
 
 ### Charts and language

@@ -1,34 +1,36 @@
 import Solta5Core
 import SwiftUI
 
-/// Trips tab: the ride in progress, lifetime totals and the scooter's ride log
-/// (a copy is kept on the iPhone, so it can be read with the scooter off).
+enum TripsDestination: Hashable {
+    case library(RideLibrary)
+    case scooterHistory
+    case recordedRide(UUID, RideLibrary)
+}
+
 struct TripsView: View {
     @EnvironmentObject var model: AppModel
+    @State private var path: [TripsDestination] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
-                GlassEffectContainer(spacing: 8) {
+                GlassEffectContainer(spacing: 12) {
                     VStack(spacing: 14) {
-                        RecordedRidesCard(
+                        RideCaptureCard(
                             archive: model.rideArchive,
+                            automatic: model.autoRideCapture,
                             connected: model.phase == .ready,
                             start: model.startRideRecording,
-                            stop: model.stopRideRecording
-                        )
-                        if model.activeProfile == nil && model.phase != .ready {
-                            ContentUnavailableView {
-                                Label("No scooter ride log", systemImage: "road.lanes")
-                            } description: {
-                                Text("Once your scooter is connected, its ride log shows up here — and stays readable when it's off.")
+                            finish: {
+                                model.finishAutomaticRide()
+                                path.append(.library(.recent))
                             }
-                            .padding(.vertical, 16)
-                        } else {
-                            if model.phase == .ready { CurrentRideCard() }
-                            TotalsCard()
-                            RideLogCard()
+                        )
+                        RideLibraryLinks(archive: model.rideArchive)
+                        NavigationLink(value: TripsDestination.scooterHistory) {
+                            TripsMenuLabel("Scooter history", subtitle: "Odometer and trips logged by the scooter.", icon: "road.lanes")
                         }
+                        .buttonStyle(.plain)
                     }
                     .frame(maxWidth: 680)
                     .padding(.horizontal, 16)
@@ -39,7 +41,87 @@ struct TripsView: View {
             }
             .background(Theme.background)
             .navigationTitle("Trips")
+            .navigationDestination(for: TripsDestination.self) { destination in
+                switch destination {
+                case .library(let library):
+                    RideArchiveLibraryView(archive: model.rideArchive, library: library)
+                case .scooterHistory:
+                    ScooterHistoryView()
+                case .recordedRide(let id, let library):
+                    RecordedRideDetailView(archive: model.rideArchive, id: id, library: library)
+                }
+            }
         }
+    }
+}
+
+struct TripsMenuLabel: View {
+    let title: LocalizedStringKey
+    let subtitle: LocalizedStringKey
+    let icon: String
+    let count: Int?
+
+    init(_ title: LocalizedStringKey, subtitle: LocalizedStringKey, icon: String, count: Int? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.count = count
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .frame(width: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(subtitle).font(.footnote).foregroundStyle(Theme.dim)
+            }
+            Spacer(minLength: 4)
+            if let count, count > 0 {
+                Text(count, format: .number)
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Theme.dim)
+            }
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.dim)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .glassControl()
+    }
+}
+
+private struct ScooterHistoryView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                if model.activeProfile == nil && model.phase != .ready {
+                    ContentUnavailableView {
+                        Label("No scooter ride log", systemImage: "road.lanes")
+                    } description: {
+                        Text("Once your scooter is connected, its ride log shows up here — and stays readable when it's off.")
+                    }
+                } else {
+                    if model.phase == .ready { CurrentRideCard() }
+                    TotalsCard()
+                    RideLogCard()
+                }
+            }
+            .frame(maxWidth: 680)
+            .padding(16)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Theme.background)
+        .navigationTitle("Scooter history")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

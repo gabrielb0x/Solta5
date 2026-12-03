@@ -2,24 +2,12 @@ import Solta5Core
 import SwiftUI
 import UIKit
 
-/// Settings tab: how Solta5 behaves, the Xiaomi account, saved scooters, diagnostics.
 struct SettingsView: View {
-    @EnvironmentObject var model: AppModel
     @Environment(\.openURL) private var openURL
-    @State private var showLogin = false
-    @State private var showManual = false
-    @State private var showSetPin = false
-    @State private var confirmSignOut = false
-
-    private var version: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(v) (\(b))"
-    }
 
     var body: some View {
         NavigationStack {
-            Form {
+            SettingsPage("Settings") {
                 Section("App") {
                     NavigationLink {
                         AppearanceSettingsView()
@@ -32,74 +20,169 @@ struct SettingsView: View {
                         RowLabel(title: "App language", subtitle: "Choose English or French in iOS Settings.", icon: "globe")
                     }
                 }
-                connectionSection
-                securitySection
-                accountSection
-                if !model.profiles.isEmpty { scootersSection }
-                diagnosticsSection
-                developerSection
-                aboutSection
+                Section("Scooter") {
+                    NavigationLink {
+                        ConnectionSettingsView()
+                    } label: {
+                        RowLabel(title: "Connection", icon: "antenna.radiowaves.left.and.right")
+                    }
+                    NavigationLink {
+                        RideSettingsView()
+                    } label: {
+                        RowLabel(title: "Ride settings", icon: "road.lanes")
+                    }
+                    NavigationLink {
+                        ScooterAccountSettingsView()
+                    } label: {
+                        RowLabel(title: "Scooters & account", icon: "person.crop.circle")
+                    }
+                    NavigationLink {
+                        SecuritySettingsView()
+                    } label: {
+                        RowLabel(title: "Security", icon: "lock.shield")
+                    }
+                }
+                Section {
+                    NavigationLink {
+                        ChangelogView()
+                    } label: {
+                        RowLabel(title: "Changelog", icon: "doc.text")
+                    }
+                    NavigationLink {
+                        DiagnosticsSettingsView()
+                    } label: {
+                        RowLabel(title: "Diagnostics", icon: "stethoscope")
+                    }
+                    LabeledContent("Version", value: version)
+                } header: {
+                    Text("About")
+                } footer: {
+                    Text("Unsigned build — install with AltStore, SideStore or Sideloadly. Solta5 never touches the firmware.")
+                }
             }
+        }
+    }
+
+    private var version: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+}
+
+private struct SettingsPage<Content: View>: View {
+    let title: LocalizedStringKey
+    let content: Content
+
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        Form { content }
             .scrollContentBackground(.hidden)
             .background(Theme.background)
-            .navigationTitle("Settings")
-            .sheet(isPresented: $showLogin) { LoginSheet() }
-            .sheet(isPresented: $showManual) { ManualKeySheet() }
-            .sheet(isPresented: $showSetPin) { SetPinSheet() }
-            .confirmationDialog("Sign out of Xiaomi?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { model.logOutCloud() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Your saved scooters keep working — signing in is only needed to add one or refresh its key.")
-            }
-        }
+            .navigationTitle(title)
     }
+}
 
-    private var connectionSection: some View {
-        Section("Connection") {
-            Toggle(isOn: $model.autoConnect) {
-                RowLabel(title: "Connect automatically",
-                         subtitle: "As soon as your scooter is on nearby, and again if the link drops.",
-                         icon: "antenna.radiowaves.left.and.right")
-            }
-            .toggleStyle(MonoToggleStyle())
-            Toggle(isOn: $model.autoCruise) {
-                RowLabel(title: "Cruise control on connect",
-                         subtitle: "Switches cruise control on every time the phone connects.",
-                         icon: "gauge.with.dots.needle.50percent")
-            }
-            .toggleStyle(MonoToggleStyle())
-            Toggle(isOn: $model.livePush) {
-                RowLabel(title: "Live updates",
-                         subtitle: "Shows updates from scooter notifications between Bluetooth reads.",
-                         icon: "bolt.horizontal")
-            }
-            .toggleStyle(MonoToggleStyle())
-            Toggle(isOn: $model.backgroundReadings) {
-                RowLabel(title: "Background readings",
-                         subtitle: "Refreshes live readings when iOS lets Solta5 run in the background.",
-                         icon: "moon.zzz")
-            }
-            .toggleStyle(MonoToggleStyle())
-        }
-    }
+private struct ConnectionSettingsView: View {
+    @EnvironmentObject var model: AppModel
 
-    private var securitySection: some View {
-        Section {
-            Button { showSetPin = true } label: {
-                RowLabel(title: model.hasPin ? "Change unlock PIN" : "Set an unlock PIN", icon: "lock.shield")
-            }
-            if model.hasPin {
-                Button(role: .destructive) { model.setPin(nil) } label: {
-                    RowLabel(title: "Remove PIN", icon: "lock.open")
+    var body: some View {
+        SettingsPage("Connection") {
+            Section {
+                Toggle(isOn: $model.autoConnect) {
+                    RowLabel(title: "Connect automatically",
+                             subtitle: "As soon as your scooter is on nearby, and again if the link drops.",
+                             icon: "antenna.radiowaves.left.and.right")
                 }
-                .foregroundStyle(Theme.bad)
-                .tint(Theme.bad)
+                Toggle(isOn: $model.livePush) {
+                    RowLabel(title: "Live updates",
+                             subtitle: "Shows updates from scooter notifications between Bluetooth reads.",
+                             icon: "bolt.horizontal")
+                }
+                Toggle(isOn: $model.backgroundReadings) {
+                    RowLabel(title: "Background readings",
+                             subtitle: "Refreshes live readings when iOS lets Solta5 run in the background.",
+                             icon: "moon.zzz")
+                }
             }
-        } header: {
-            Text("Security")
-        } footer: {
-            Text("Solta5 asks for the PIN before unlocking the scooter. Locking never needs it.")
+        }
+        .toggleStyle(MonoToggleStyle())
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct RideSettingsView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        SettingsPage("Ride settings") {
+            Section {
+                Toggle(isOn: $model.autoRideCapture) {
+                    RowLabel(title: "Automatic ride capture",
+                             subtitle: "Temporarily records rides so you can keep or discard them afterward.",
+                             icon: "record.circle")
+                }
+                Toggle(isOn: $model.autoCruise) {
+                    RowLabel(title: "Cruise control on connect",
+                             subtitle: "Switches cruise control on every time the phone connects.",
+                             icon: "gauge.with.dots.needle.50percent")
+                }
+            }
+        }
+        .toggleStyle(MonoToggleStyle())
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SecuritySettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var showSetPin = false
+
+    var body: some View {
+        SettingsPage("Security") {
+            Section {
+                Button { showSetPin = true } label: {
+                    RowLabel(title: model.hasPin ? "Change unlock PIN" : "Set an unlock PIN", icon: "lock.shield")
+                }
+                if model.hasPin {
+                    Button(role: .destructive) { model.setPin(nil) } label: {
+                        RowLabel(title: "Remove PIN", icon: "lock.open")
+                    }
+                    .foregroundStyle(Theme.bad)
+                    .tint(Theme.bad)
+                }
+            } footer: {
+                Text("Solta5 asks for the PIN before unlocking the scooter. Locking never needs it.")
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showSetPin) { SetPinSheet() }
+    }
+}
+
+private struct ScooterAccountSettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var showLogin = false
+    @State private var showManual = false
+    @State private var confirmSignOut = false
+
+    var body: some View {
+        SettingsPage("Scooters & account") {
+            scootersSection
+            accountSection
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showLogin) { LoginSheet() }
+        .sheet(isPresented: $showManual) { ManualKeySheet() }
+        .confirmationDialog("Sign out of Xiaomi?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { model.logOutCloud() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your saved scooters keep working — signing in is only needed to add one or refresh its key.")
         }
     }
 
@@ -138,28 +221,53 @@ struct SettingsView: View {
 
     private var scootersSection: some View {
         Section {
-            ForEach(model.profiles) { p in
-                HStack {
-                    RowLabel(title: p.name, subtitle: subtitle(p), icon: "scooter", localizesTitle: false)
-                    Spacer()
-                    if model.phase == .ready && model.currentProfile?.id == p.id {
-                        Text("Connected").font(.caption).foregroundStyle(Theme.dim)
+            if model.profiles.isEmpty {
+                Text("No saved scooters").foregroundStyle(Theme.dim)
+            } else {
+                ForEach(model.profiles) { profile in
+                    HStack {
+                        RowLabel(title: profile.name, subtitle: subtitle(profile), icon: "scooter", localizesTitle: false)
+                        Spacer()
+                        if model.phase == .ready && model.currentProfile?.id == profile.id {
+                            Text("Connected").font(.caption).foregroundStyle(Theme.dim)
+                        }
                     }
                 }
-            }
-            .onDelete { offsets in
-                let targets = offsets.map { model.profiles[$0] }
-                for p in targets { model.deleteProfile(p) }
+                .onDelete { offsets in
+                    let profiles = model.profiles
+                    for index in offsets { model.deleteProfile(profiles[index]) }
+                }
             }
         } header: {
             Text("Saved scooters")
         } footer: {
-            Text("Swipe left to forget a scooter and remove its key from this iPhone.")
+            if !model.profiles.isEmpty {
+                Text("Swipe left to forget a scooter and remove its key from this iPhone.")
+            }
         }
     }
 
+    private func subtitle(_ profile: ScooterProfile) -> String? {
+        var parts = [String]()
+        if let mac = profile.mac { parts.append(mac) }
+        if let snap = profile.snapshot { parts.append(L10n.format("seen %@", Fmt.ago(snap.updated))) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+private struct DiagnosticsSettingsView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        SettingsPage("Diagnostics") {
+            diagnosticsSection
+            developerSection
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
     private var diagnosticsSection: some View {
-        Section("Diagnostics") {
+        Section {
             NavigationLink {
                 ActivityLogView()
             } label: {
@@ -193,27 +301,6 @@ struct SettingsView: View {
         } footer: {
             Text("For tinkering with your own scooter. Reads are safe; experimental writes may be refused by the scooter.")
         }
-    }
-
-    private var aboutSection: some View {
-        Section("About") {
-            LabeledContent("Version", value: version)
-            NavigationLink {
-                ChangelogView()
-            } label: {
-                RowLabel(title: "Changelog", icon: "doc.text")
-            }
-            Text("Unsigned build — install with AltStore, SideStore or Sideloadly. Solta5 never touches the firmware.")
-                .font(.footnote)
-                .foregroundStyle(Theme.dim)
-        }
-    }
-
-    private func subtitle(_ p: ScooterProfile) -> String? {
-        var parts = [String]()
-        if let mac = p.mac { parts.append(mac) }
-        if let snap = p.snapshot { parts.append(L10n.format("seen %@", Fmt.ago(snap.updated))) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

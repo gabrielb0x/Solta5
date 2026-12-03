@@ -48,8 +48,15 @@ safe controls.
 
 ### Record and revisit rides
 
-Start a local recording from **Trips** while the scooter is connected. Stop
-and save it when you finish. Open a saved ride offline to review its summary,
+Solta5 starts a local capture automatically when the connected scooter moves.
+It keeps a short lead-in and finishes a ride after a minute of detected
+stationary time or after the Bluetooth reconnection window expires. You can
+also choose **Finish and review** in **Trips**. In **Recent rides**, review
+the capture and choose whether to save or discard it. Up to 12 recent rides
+stay available for up to seven days. Turn this off in **Settings → Ride
+settings** to use manual capture.
+
+Open a saved ride offline to review its summary,
 compare up to three metrics on one timeline and browse the timestamped, typed
 readings. Zoom and pan to a specific interval, or select a shorter window in
 the live Performance chart. The comparison scales each curve independently.
@@ -64,9 +71,9 @@ switches to a focused set of live measurements. Updates can continue while the
 iPhone is locked when iOS delivers Bluetooth events. iOS controls when the app
 runs and when Bluetooth data is available. Change this preference in
 **Settings → Connection → Background readings**. If the connection drops
-during a recording, the recorder waits for the same scooter. After an
-interruption or app restart, the complete measurements are available as a
-recovered ride.
+during a capture, the recorder gives the same scooter a chance to reconnect.
+After an interruption or app restart, complete measurements from a temporary
+capture are available under **Recent rides**.
 
 ### Live measurements on Scooter 5 Pro
 

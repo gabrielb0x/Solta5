@@ -158,6 +158,105 @@ final class RideArchiveStoreTests: XCTestCase {
         XCTAssertEqual(try RideArchiveStore(directory: directory).summaries().map(\.id), [current.id])
     }
 
+    func testInterruptedDraftOnlyAppearsInSavedRidesAfterPromotion() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let date = Date(timeIntervalSince1970: 6_000)
+        var capturing: RideArchiveStore? = RideArchiveStore(directory: directory)
+        let draft = try XCTUnwrap(capturing?.begin(at: date, asDraft: true))
+        let sample = try batterySample(at: date.addingTimeInterval(1))
+        try capturing?.append(sample)
+        let source = try XCTUnwrap(capturing?.archiveURL(for: draft.id, isDraft: true))
+        XCTAssertEqual(try capturing?.draftSummaries(), [])
+        XCTAssertThrowsError(try capturing?.saveDraft(id: draft.id)) { error in
+            XCTAssertEqual(error as? RideArchiveStore.ArchiveError, .cannotSaveActiveRide)
+        }
+        capturing = nil
+
+        let handle = try FileHandle(forWritingTo: source)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("{\"reading\":{\"partial".utf8))
+        try handle.close()
+
+        let store = RideArchiveStore(directory: directory)
+        XCTAssertEqual(try store.summaries(), [])
+        let recovered = try XCTUnwrap(store.draftSummaries().first)
+        XCTAssertEqual(recovered.id, draft.id)
+        XCTAssertEqual(recovered.sampleCount, 1)
+        XCTAssertTrue(recovered.isInterrupted)
+        var pending: [RideTelemetrySample] = []
+        try store.readSamples(in: draft.id, isDraft: true) { pending.append($0) }
+        XCTAssertEqual(pending, [sample])
+
+        XCTAssertEqual(try store.saveDraft(id: draft.id), recovered)
+        XCTAssertEqual(try store.saveDraft(id: draft.id), recovered)
+        XCTAssertEqual(try store.draftSummaries(), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        let draftIndex = source.deletingPathExtension().appendingPathExtension("index.json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: draftIndex.path))
+        let savedIndex = directory.appendingPathComponent(draft.id.uuidString + ".index.json")
+        try FileManager.default.removeItem(at: savedIndex)
+        let reopened = RideArchiveStore(directory: directory)
+        XCTAssertEqual(try reopened.summaries(), [recovered])
+        var saved: [RideTelemetrySample] = []
+        try reopened.readSamples(in: draft.id) { saved.append($0) }
+        XCTAssertEqual(saved, [sample])
+    }
+
+    func testDiscardingDraftDoesNotAffectAnotherCapture() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let date = Date(timeIntervalSince1970: 7_000)
+        let store = RideArchiveStore(directory: directory)
+        let first = try store.begin(at: date, asDraft: true)
+        try store.append(batterySample(at: date))
+        try store.finish(at: date)
+        let current = try store.begin(at: date, asDraft: true)
+        XCTAssertThrowsError(try store.deleteRide(id: current.id, isDraft: true))
+
+        try store.deleteRide(id: first.id, isDraft: true)
+        try store.deleteRide(id: first.id, isDraft: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.archiveURL(for: first.id, isDraft: true).path))
+        XCTAssertEqual(store.activeSummary?.id, current.id)
+        try store.append(batterySample(at: date))
+        try store.finish(at: date)
+        XCTAssertEqual(try store.draftSummaries().map(\.id), [current.id])
+        XCTAssertEqual(try store.summaries(), [])
+    }
+
+    func testPruningKeepsTheNewestNonemptyDraftsAndTheActiveCapture() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let date = Date(timeIntervalSince1970: 8_000)
+        let store = RideArchiveStore(directory: directory)
+        let saved = try store.begin(at: date)
+        try store.append(batterySample(at: date))
+        try store.finish(at: date)
+
+        var candidates: [RideArchiveSummary] = []
+        for offset in 0..<4 {
+            let startedAt = date.addingTimeInterval(Double(offset))
+            let draft = try store.begin(at: startedAt, asDraft: true)
+            if offset < 3 { try store.append(batterySample(at: startedAt)) }
+            try store.finish(at: startedAt)
+            candidates.append(draft)
+        }
+        let active = try store.begin(at: date.addingTimeInterval(4), asDraft: true)
+        XCTAssertEqual(try store.draftSummaries().map(\.id), [candidates[2].id, candidates[1].id, candidates[0].id])
+
+        let remaining = try store.pruneDrafts(olderThan: date.addingTimeInterval(1), keepingAtMost: 1)
+        XCTAssertEqual(remaining.map(\.id), [candidates[2].id])
+        XCTAssertEqual(try store.draftSummaries(), remaining)
+        for index in [0, 1, 3] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.archiveURL(for: candidates[index].id, isDraft: true).path))
+        }
+        XCTAssertEqual(store.activeSummary?.id, active.id)
+        XCTAssertEqual(try store.summaries().map(\.id), [saved.id])
+        try store.append(batterySample(at: date.addingTimeInterval(4)))
+        try store.finish(at: date.addingTimeInterval(4))
+        XCTAssertEqual(try store.draftSummaries().map(\.id), [active.id, candidates[2].id])
+    }
+
     private func property(_ siid: Int, _ piid: Int, code: Int, bytes: [UInt8], status: Int = 0) -> Spec.ParsedObject {
         Spec.ParsedObject(siid: siid, piid: piid, status: status, tcode: code, value: bytes)
     }
