@@ -1,5 +1,9 @@
 # Nouveautés
 
+## [2.1.1] — 2026-12-03
+
+- Ajout des niveaux de lissage Très fort (12 s) et Ultra fort (24 s) pour les courbes des trajets et des performances en direct. Le curseur et les exports gardent les mesures d’origine.
+
 ## [2.1.0] — 2026-12-03
 
 ### Trajets et réglages

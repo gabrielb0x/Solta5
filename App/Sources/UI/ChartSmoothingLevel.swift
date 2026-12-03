@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ChartSmoothingLevel: String, CaseIterable, Identifiable, Sendable {
-    case off, light, strong
+    case off, light, strong, veryStrong, ultraStrong
 
     static let preferenceKey = "chartSmoothing"
 
@@ -12,6 +12,8 @@ enum ChartSmoothingLevel: String, CaseIterable, Identifiable, Sendable {
         case .off: "Off"
         case .light: "Light"
         case .strong: "Strong"
+        case .veryStrong: "Very strong"
+        case .ultraStrong: "Ultra strong"
         }
     }
 
@@ -20,6 +22,8 @@ enum ChartSmoothingLevel: String, CaseIterable, Identifiable, Sendable {
         case .off: 0
         case .light: 2
         case .strong: 6
+        case .veryStrong: 12
+        case .ultraStrong: 24
         }
     }
 }

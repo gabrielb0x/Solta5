@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.1] — 2026-12-03
+
+- Add Very strong (12 s) and Ultra strong (24 s) smoothing to recorded ride and live Performance charts. Original measurements remain available through the cursor and in ride exports.
+
 ## [2.1.0] — 2026-12-03
 
 ### Trips and settings

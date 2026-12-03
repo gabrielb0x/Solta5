@@ -60,7 +60,7 @@ Open a saved ride offline to review its summary,
 compare up to three metrics on one timeline and browse the timestamped, typed
 readings. Zoom and pan to a specific interval, or select a shorter window in
 the live Performance chart. The comparison scales each curve independently.
-You can smooth either chart lightly or strongly. The cursor and export keep
+Both charts offer four smoothing strengths. The cursor and export keep
 the original values. Use the ride's action menu to export a ZIP with
 CSV, JSON Lines, a manifest and a data guide, or to delete the ride after
 confirming.

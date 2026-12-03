@@ -548,6 +548,7 @@
 "Type code" = "Code de type";
 "Type the same PIN again." = "Saisissez de nouveau le même code PIN.";
 "Tyre reminder" = "Rappel des pneus";
+"Ultra strong" = "Ultra fort";
 "Unavailable" = "Indisponible";
 "Units" = "Unités";
 "Unknown" = "Inconnu";
@@ -567,6 +568,7 @@
 "Verify" = "Vérifier";
 "Verify it's you" = "Vérifier votre identité";
 "Version" = "Version";
+"Very strong" = "Très fort";
 "View all recordings" = "Voir tous les trajets";
 "Visible time" = "Intervalle affiché";
 "Visible window · %@ to %@" = "Fenêtre affichée · %1$@ à %2$@";
