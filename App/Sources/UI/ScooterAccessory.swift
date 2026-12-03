@@ -35,7 +35,7 @@ struct ScooterAccessory: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Open Home")
-            RideCaptureBadge(archive: model.rideArchive) { model.tab = .trips }
+            RideCaptureBadge(archive: model.rideArchive, openTrips: model.showTrips)
             trailing
         }
         .padding(.horizontal, compact ? 10 : 16)

@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.2] — 2026-12-03
+
+- The tab bar now has four tabs. Switch between Trips and live Performance inside the Trips tab. Existing custom tab orders keep their other positions.
+
 ## [2.1.1] — 2026-12-03
 
 - Add Very strong (12 s) and Ultra strong (24 s) smoothing to recorded ride and live Performance charts. Original measurements remain available through the cursor and in ride exports.

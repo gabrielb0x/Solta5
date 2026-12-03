@@ -1,5 +1,9 @@
 # Nouveautés
 
+## [2.1.2] — 2026-12-03
+
+- La barre passe à quatre onglets. Dans **Trajets**, basculez entre les enregistrements et les **Performances** en direct. L’ordre des autres onglets reste personnalisé.
+
 ## [2.1.1] — 2026-12-03
 
 - Ajout des niveaux de lissage Très fort (12 s) et Ultra fort (24 s) pour les courbes des trajets et des performances en direct. Le curseur et les exports gardent les mesures d’origine.

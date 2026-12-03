@@ -119,7 +119,7 @@ struct AppAppearance: Codable, Equatable {
     }
 
     enum NavigationTab: String, CaseIterable, Identifiable {
-        case home, scooter, performance, trips, settings
+        case home, scooter, trips, settings
 
         var id: Self { self }
         var title: String { L10n.text(rawValue.capitalized) }
@@ -128,7 +128,6 @@ struct AppAppearance: Codable, Equatable {
             switch self {
             case .home: "gauge.with.dots.needle.67percent"
             case .scooter: "scooter"
-            case .performance: "chart.line.uptrend.xyaxis"
             case .trips: "road.lanes"
             case .settings: "gearshape"
             }
@@ -138,7 +137,6 @@ struct AppAppearance: Codable, Equatable {
             switch self {
             case .home: .home
             case .scooter: .scooter
-            case .performance: .performance
             case .trips: .trips
             case .settings: .settings
             }
@@ -207,7 +205,10 @@ struct AppAppearance: Codable, Equatable {
     var glassEffect: Glass { glass.effect(tint: accent.rgb.color.opacity(glassTintOpacity)) }
 
     var navigationTabs: [NavigationTab] {
-        let savedTabs = (tabOrder ?? []).compactMap(NavigationTab.init(rawValue:))
+        // The merged tab takes the earlier position of Trips and Performance in old custom orders.
+        let savedTabs = (tabOrder ?? []).compactMap { key in
+            key == "performance" ? NavigationTab.trips : NavigationTab(rawValue: key)
+        }
         var included = Set<NavigationTab>()
         return (savedTabs + NavigationTab.allCases).filter { included.insert($0).inserted }
     }

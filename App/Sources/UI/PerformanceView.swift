@@ -5,37 +5,31 @@ import SwiftUI
 struct PerformanceView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @Binding var metric: TrendMetric
+    @Binding var window: TrendWindow
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                GlassEffectContainer(spacing: 8) {
-                    VStack(spacing: 14) {
-                        if model.phase == .ready { liveReadings }
-                        PerformanceSessionView(
-                            history: model.performanceHistory,
-                            phase: model.phase,
-                            speedUnit: model.speedUnit,
-                            speedMultiplier: Catalog.unitMultiplier(model.imperial ? 0 : 1),
-                            openHome: { model.tab = .home }
-                        )
-                        if model.phase == .ready {
-                            LivePowerCard(
-                                live: model.liveTelemetry,
-                                showsPower: false,
-                                showsElectrical: true,
-                                showsHeating: true
-                            )
-                        }
-                    }
-                    .frame(maxWidth: 680)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: .infinity)
+        GlassEffectContainer(spacing: 8) {
+            VStack(spacing: 14) {
+                if model.phase == .ready { liveReadings }
+                PerformanceSessionView(
+                    history: model.performanceHistory,
+                    phase: model.phase,
+                    speedUnit: model.speedUnit,
+                    speedMultiplier: Catalog.unitMultiplier(model.imperial ? 0 : 1),
+                    openHome: { model.tab = .home },
+                    metric: $metric,
+                    window: $window
+                )
+                if model.phase == .ready {
+                    LivePowerCard(
+                        live: model.liveTelemetry,
+                        showsPower: false,
+                        showsElectrical: true,
+                        showsHeating: true
+                    )
                 }
             }
-            .background(Theme.background)
-            .navigationTitle("Performance")
         }
     }
 
@@ -68,8 +62,8 @@ private struct PerformanceSessionView: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @Environment(\.appAppearance) private var appearance
     @AppStorage(ChartSmoothingLevel.preferenceKey) private var smoothing: ChartSmoothingLevel = .off
-    @State private var metric: TrendMetric = .power
-    @State private var window: TrendWindow = .all
+    @Binding var metric: TrendMetric
+    @Binding var window: TrendWindow
     @State private var historyStart: Double?
     @State private var selectedSeconds: Double?
 
@@ -410,7 +404,7 @@ private struct TrendPoint: Identifiable {
     var id: Double { elapsedSeconds }
 }
 
-private enum TrendWindow: CaseIterable, Hashable, Identifiable {
+enum TrendWindow: CaseIterable, Hashable, Identifiable {
     case all, minute, halfMinute, tenSeconds
 
     var id: Self { self }
@@ -433,7 +427,7 @@ private enum TrendWindow: CaseIterable, Hashable, Identifiable {
     }
 }
 
-private enum TrendMetric: String, CaseIterable, Identifiable {
+enum TrendMetric: String, CaseIterable, Identifiable {
     case power = "Power"
     case speed = "Speed"
     case heating = "Heating"

@@ -15,7 +15,7 @@ safe controls.
   against canonical vectors. Your scooter is recognised by the MAC in its
   MiBeacon advertisement; the app connects automatically when it is switched on
   nearby and reconnects if the link drops.
-- **Native Liquid Glass tab bar** (Home · Scooter · Performance · Trips · Settings) that
+- **Native Liquid Glass tab bar** (Home · Scooter · Trips · Settings) that
   shrinks while you scroll, with the scooter's live status — battery, range and a
   cruise-control button — riding above it on every tab.
 - **Home**: battery percentage reported by the scooter, range, cruise control,
@@ -36,7 +36,7 @@ safe controls.
   Liquid Glass tint, and reorder the native tab bar. Other options include the
   backdrop, battery gauge, speed precision and visible dashboard metrics.
   Changes preview immediately and are saved on the phone.
-- **Performance**: inspect live readings, session peaks and the last two minutes
+- **Trips → Performance**: inspect live readings, session peaks and the last two minutes
   of battery power, average speed and estimated motor heating. The last session
   stays visible until the next connection while the app is open.
 - **Language**: Solta5 follows the iPhone's preferred language for English and

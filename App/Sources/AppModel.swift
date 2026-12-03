@@ -72,7 +72,11 @@ struct LoginCaptcha: Equatable {
 }
 
 enum AppTab: Hashable {
-    case home, scooter, performance, trips, settings
+    case home, scooter, trips, settings
+}
+
+enum TripsSection: Hashable {
+    case trips, performance
 }
 
 @MainActor
@@ -88,6 +92,14 @@ final class AppModel: ObservableObject {
 
     // Navigation
     @Published var tab: AppTab = .home
+    @Published var tripsSection: TripsSection = .trips
+    @Published private(set) var tripsNavigationReset = 0
+
+    func showTrips() {
+        tripsSection = .trips
+        tripsNavigationReset &+= 1
+        tab = .trips
+    }
 
     // Cloud
     let cloud = XiaomiCloud()
@@ -997,7 +1009,8 @@ final class AppModel: ObservableObject {
 
             let now = ProcessInfo.processInfo.systemUptime
             finishStationaryRide(at: now)
-            telemetrySchedule?.setRideMode(plan == .foreground && (rideMode || tab == .performance || rideArchive.sessionOpen), at: now)
+            let viewingPerformance = tab == .trips && tripsSection == .performance
+            telemetrySchedule?.setRideMode(plan == .foreground && (rideMode || viewingPerformance || rideArchive.sessionOpen), at: now)
             if refreshAll, plan == .foreground {
                 refreshAll = false
                 telemetrySchedule?.refreshBackground(at: now)

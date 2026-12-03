@@ -34,7 +34,6 @@ struct RootView: View {
                     switch tab.destination {
                     case .home: HomeView()
                     case .scooter: ScooterView()
-                    case .performance: PerformanceView()
                     case .trips: TripsView()
                     case .settings: SettingsView()
                     }

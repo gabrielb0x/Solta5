@@ -10,34 +10,35 @@ enum TripsDestination: Hashable {
 struct TripsView: View {
     @EnvironmentObject var model: AppModel
     @State private var path: [TripsDestination] = []
+    @State private var performanceMetric: TrendMetric = .power
+    @State private var performanceWindow: TrendWindow = .all
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
-                GlassEffectContainer(spacing: 12) {
-                    VStack(spacing: 14) {
-                        RideCaptureCard(
-                            archive: model.rideArchive,
-                            automatic: model.autoRideCapture,
-                            connected: model.phase == .ready,
-                            start: model.startRideRecording,
-                            finish: {
-                                model.finishAutomaticRide()
-                                path.append(.library(.recent))
-                            }
-                        )
-                        RideLibraryLinks(archive: model.rideArchive)
-                        NavigationLink(value: TripsDestination.scooterHistory) {
-                            TripsMenuLabel("Scooter history", subtitle: "Odometer and trips logged by the scooter.", icon: "road.lanes")
-                        }
-                        .buttonStyle(.plain)
+                VStack {
+                    switch model.tripsSection {
+                    case .trips: tripActions
+                    case .performance: PerformanceView(metric: $performanceMetric, window: $performanceWindow)
                     }
-                    .frame(maxWidth: 680)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 24)
-                    .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+            }
+            .id(model.tripsSection)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("Trip section", selection: $model.tripsSection) {
+                    Text("Trips").tag(TripsSection.trips)
+                    Text("Performance").tag(TripsSection.performance)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
             }
             .background(Theme.background)
             .navigationTitle("Trips")
@@ -50,6 +51,31 @@ struct TripsView: View {
                 case .recordedRide(let id, let library):
                     RecordedRideDetailView(archive: model.rideArchive, id: id, library: library)
                 }
+            }
+        }
+        .onChange(of: model.tripsNavigationReset) { _, _ in
+            path.removeAll()
+        }
+    }
+
+    private var tripActions: some View {
+        GlassEffectContainer(spacing: 12) {
+            VStack(spacing: 14) {
+                RideCaptureCard(
+                    archive: model.rideArchive,
+                    automatic: model.autoRideCapture,
+                    connected: model.phase == .ready,
+                    start: model.startRideRecording,
+                    finish: {
+                        model.finishAutomaticRide()
+                        path.append(.library(.recent))
+                    }
+                )
+                RideLibraryLinks(archive: model.rideArchive)
+                NavigationLink(value: TripsDestination.scooterHistory) {
+                    TripsMenuLabel("Scooter history", subtitle: "Odometer and trips logged by the scooter.", icon: "road.lanes")
+                }
+                .buttonStyle(.plain)
             }
         }
     }
