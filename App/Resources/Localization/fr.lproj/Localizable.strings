@@ -3,6 +3,7 @@
 "“%@” is shared with a PIN. Enter the Mi Home sharing PIN to fetch its key." = "« %@ » est protégée par un code PIN de partage. Saisissez celui de Mi Home pour récupérer sa clé.";
 "%@ · %@ readings" = "%1$@ · %2$@ mesures";
 "%@ isn't in range — switch it on and keep it close." = "%@ est hors de portée. Allumez-la et gardez-la à proximité.";
+"%@ milliamp-hours" = "%@ milliampères-heures";
 "%@ mode" = "Mode %@";
 "%@ over the connection, in %@" = "%1$@ pendant la connexion, en %2$@";
 "%@ percent" = "%@ pour cent";
@@ -379,7 +380,7 @@
 "Refreshes live readings when iOS lets Solta5 run in the background." = "Actualise les mesures quand iOS permet à Solta5 de fonctionner en arrière-plan.";
 "Release history will appear here as it becomes available." = "L’historique des versions s’affichera ici.";
 "Reload" = "Actualiser";
-"Remaining charge" = "Charge restante";
+"Remaining capacity" = "Capacité restante";
 "Remove PIN" = "Supprimer le code PIN";
 "Rename" = "Renommer";
 "Rename scooter" = "Renommer la trottinette";

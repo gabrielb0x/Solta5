@@ -193,6 +193,13 @@ extension Catalog {
         return out
     }
 
+    /// BLE 2.7.0_0015 publishes batSoc as UINT16, already in mAh, in steps of ten.
+    static func remainingCapacityMah(tcode: Int?, bytes: [UInt8]) -> Int? {
+        guard tcode == 3, bytes.count == 2 else { return nil }
+        let capacity = Bytes.readU16le(bytes, 0)
+        return capacity.isMultiple(of: 10) ? capacity : nil
+    }
+
     /// Safe, human-readable rendering of one property (secrets masked).
     public static func format(siid: Int, piid: Int, tcode: Int?, value: [UInt8], unitMult: Double = 1.0) -> FormattedProperty {
         let key = "\(siid).\(piid)"
@@ -221,6 +228,11 @@ extension Catalog {
                                          type: typeStr, secret: false, text: "unavailable", num: nil, rides: nil,
                                          groups: groups, raw: asString(decoded))
             }
+        }
+        if key == "1.3", remainingCapacityMah(tcode: tcode, bytes: value) == nil {
+            return FormattedProperty(key: key, siid: siid, piid: piid, name: name, label: label,
+                                     type: typeStr, secret: false, text: "unavailable", num: nil,
+                                     rides: nil, groups: groups, raw: asString(decoded))
         }
         var num: Double?
         if let v = isNum(decoded) {

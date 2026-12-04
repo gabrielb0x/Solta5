@@ -62,6 +62,7 @@ public struct RideTelemetrySample: Codable, Equatable, Sendable {
         if key == "1.2" {
             guard code == 1 || code == 3, let percent = value.number, (0...100).contains(percent) else { return nil }
         }
+        if key == "1.3", Catalog.remainingCapacityMah(tcode: code, bytes: bytes) == nil { return nil }
         let scale = Catalog.units[name]
         self.recordedAt = recordedAt
         self.siid = property.siid

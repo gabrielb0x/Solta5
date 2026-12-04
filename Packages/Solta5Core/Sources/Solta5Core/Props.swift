@@ -32,7 +32,7 @@ public enum Catalog {
     ]
 
     public static let labels: [String: String] = [
-        "1.1": "Mode", "1.2": "Battery", "1.3": "Remaining charge",
+        "1.1": "Mode", "1.2": "Battery", "1.3": "Remaining capacity",
         "1.4": "Voltage", "1.5": "Current", "1.6": "Power",
         "1.7": "Range", "1.8": "Fault", "1.9": "Trip (session)",
         "2.1": "Average speed", "2.2": "Lock", "2.3": "Cruise",
@@ -58,7 +58,7 @@ public enum Catalog {
         "VOLTAGE": (0.01, "V"), "CURRENT": (0.01, "A"), "POWER": (0.01, "W"),
         "TOTAL_MILEAGE": (0.01, "km"), "CURRENT_MILEAGE": (0.01, "km"),
         "REMAINING_MILEAGE": (0.01, "km"),
-        "BATTERY_LEVEL": (1.0, "%"), "SOH": (1.0, "%"),
+        "BATTERY_LEVEL": (1.0, "%"), "REMAINING_BATTERY": (1.0, "mAh"), "SOH": (1.0, "%"),
         "AVERAGE_SPEED": (0.01, "km/h"), "HIGHEST_SPEED": (0.01, "km/h"),
         "BATTERY_TEMPERATURE": (1.0, "°C"), "SCOOTER_TEMPERATURE": (1.0, "°C"),
         "RIDING_TIME": (1.0, "s"),

@@ -60,6 +60,34 @@ final class SpecPropsTests: XCTestCase {
         XCTAssertNil(Catalog.format(siid: 1, piid: 2, tcode: 3, value: Bytes.u16le(9700)).num)
     }
 
+    func testRemainingCapacityUsesPublishedMilliampHoursForReadsAndReports() throws {
+        let read = Spec.parsePayload(hx("0f200100020101030000000230e425")).objects
+        let report = Spec.parsePush(hx("0d203700040101030002301414"))
+
+        for (objects, expected) in [(read, 9_700.0), (report, 5_140.0)] {
+            let object = try XCTUnwrap(objects.first)
+            XCTAssertEqual(object.siid, 1)
+            XCTAssertEqual(object.piid, 3)
+            let reading = Catalog.format(siid: 1, piid: 3, tcode: object.tcode,
+                                         value: try XCTUnwrap(object.value), unitMult: 0.6213712)
+            XCTAssertEqual(reading.num, expected)
+            XCTAssertTrue(reading.text.hasSuffix(" mAh"))
+            let archived = try XCTUnwrap(RideTelemetrySample(property: object))
+            XCTAssertEqual(archived.normalizedNumber, expected)
+            XCTAssertEqual(archived.unit, "mAh")
+        }
+    }
+
+    func testRemainingCapacityAcceptsZeroAndRejectsInvalidEncoding() {
+        XCTAssertEqual(Catalog.format(siid: 1, piid: 3, tcode: 3, value: [0, 0]).num, 0)
+        let malformed: [(Int, [UInt8])] = [(3, [0]), (3, [0, 0, 0]), (1, [10]), (4, [10, 0]), (3, [0xff, 0xff])]
+        for (type, bytes) in malformed {
+            XCTAssertNil(Catalog.format(siid: 1, piid: 3, tcode: type, value: bytes).num)
+            let object = Spec.ParsedObject(siid: 1, piid: 3, status: 0, tcode: type, value: bytes)
+            XCTAssertNil(RideTelemetrySample(property: object))
+        }
+    }
+
     func testElectricalFieldsUseHundredthsAndPreserveCurrentDirection() throws {
         func reading(_ piid: Int, _ wireValue: Float) throws -> Double {
             let bytes = Bytes.u32le(wireValue.bitPattern)

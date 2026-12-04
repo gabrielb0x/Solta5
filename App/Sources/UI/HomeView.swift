@@ -141,7 +141,8 @@ private struct HeroCard: View {
                             .foregroundStyle(Theme.dim)
                     }
                 }
-                DashboardBattery(charge: model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0)
+                DashboardBattery(charge: model.num("1.2"), charging: (model.num("3.10") ?? 0) != 0,
+                                 remainingBatteryCapacityMah: model.remainingBatteryCapacityMah)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { chips }

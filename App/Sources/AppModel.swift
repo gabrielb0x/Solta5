@@ -121,6 +121,7 @@ final class AppModel: ObservableObject {
     let liveTelemetry = LiveScooterTelemetry()
     @Published private(set) var rangeEstimate: RideRangeEstimator.Estimate?
     var estimatedRange: Double? { rangeEstimate.map { $0.kilometers * unitMult } }
+    var remainingBatteryCapacityMah: Double? { phase == .ready ? num("1.3") : nil }
     let rideArchive = RideArchiveController(directory: URL.applicationSupportDirectory
         .appending(path: "Solta5", directoryHint: .isDirectory)
         .appending(path: "Rides", directoryHint: .isDirectory))
@@ -969,6 +970,7 @@ final class AppModel: ObservableObject {
                 Target(siid: 1, piid: 5, interval: 2), Target(siid: 1, piid: 4, interval: 2.5),
                 Target(siid: 1, piid: 2, interval: 6), Target(siid: 2, piid: 7, interval: 3),
                 Target(siid: 3, piid: 10, interval: 6), Target(siid: 2, piid: 6, interval: 2.5),
+                Target(siid: 1, piid: 3, interval: 8),
             ], background: [])
         }
         if plan == .backgroundRecording {
@@ -981,12 +983,14 @@ final class AppModel: ObservableObject {
                 Target(siid: 1, piid: 9, interval: 4), Target(siid: 2, piid: 8, interval: 4),
                 Target(siid: 2, piid: 9, interval: 6), Target(siid: 3, piid: 2, interval: 8),
                 Target(siid: 1, piid: 8, interval: 5), Target(siid: 1, piid: 7, interval: 8),
+                Target(siid: 1, piid: 3, interval: 6),
                 Target(siid: 1, piid: 1, interval: 8),
             ])
         }
         // Firmware copies the live cache roughly every 200 ms. These are request targets, not sensor sample rates.
         let fast = [
             Target(siid: 1, piid: 2, interval: 1.5),
+            Target(siid: 1, piid: 3, interval: 4),
             Target(siid: 2, piid: 1, interval: 0.25, rideInterval: 0.20),
             Target(siid: 1, piid: 6, interval: 0.25, rideInterval: 0.20),
             Target(siid: 1, piid: 5, interval: 0.50, rideInterval: 0.35),

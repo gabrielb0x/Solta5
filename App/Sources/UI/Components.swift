@@ -8,8 +8,33 @@ struct DashboardBattery: View {
     @Environment(\.appAppearance) private var appearance
     let charge: Double?
     let charging: Bool
+    var remainingBatteryCapacityMah: Double? = nil
 
     var body: some View {
+        let alignment: HorizontalAlignment = appearance.batteryGauge == .ring ? .center : .leading
+        VStack(alignment: alignment, spacing: 6) {
+            gauge
+            if let remainingBatteryCapacityMah {
+                let capacity = Fmt.whole(remainingBatteryCapacityMah)
+                VStack(alignment: alignment, spacing: 2) {
+                    Text("Remaining capacity")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.dim)
+                    Text(verbatim: "\(capacity)\u{00A0}mAh")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(appearance.accent.color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Remaining capacity")
+                .accessibilityValue(L10n.format("%@ milliamp-hours", capacity))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var gauge: some View {
         switch appearance.batteryGauge {
         case .ring:
             BatteryRing(pct: charge, charging: charging, size: 106, lineWidth: 9)
