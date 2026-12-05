@@ -1,5 +1,9 @@
 # Nouveautés
 
+## [2.1.8] — 2026-12-05
+
+- Un réglage d’apparence permet d’afficher les titres des onglets ou seulement leurs icônes dans la barre Liquid Glass.
+
 ## [2.1.7] — 2026-12-05
 
 - Corrige l’autonomie qui restait vide quand la trottinette publiait son kilométrage par paliers de 100 mètres. Le calcul peut aussi s’appuyer sur ces paliers quand l’état de mouvement est absent.

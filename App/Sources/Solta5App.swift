@@ -30,14 +30,21 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $model.tab) {
             ForEach(appearance.navigationTabs) { tab in
-                Tab(tab.title, systemImage: tab.icon, value: tab.destination) {
+                Tab(value: tab.destination) {
                     switch tab.destination {
                     case .home: HomeView()
                     case .scooter: ScooterView()
                     case .trips: TripsView()
                     case .settings: SettingsView()
                     }
+                } label: {
+                    if appearance.showTabTitles {
+                        Label(tab.title, systemImage: tab.icon)
+                    } else {
+                        Image(systemName: tab.icon)
+                    }
                 }
+                .accessibilityLabel(Text(tab.title), isEnabled: !appearance.showTabTitles)
             }
         }
         .tabBarMinimizeBehavior(appearance.minimizeTabBar ? .onScrollDown : .never)

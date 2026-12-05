@@ -197,12 +197,18 @@ struct AppAppearance: Codable, Equatable {
     var rideTrip = true
     var tabScooterStatus = true
     var minimizeTabBar = true
+    private var hideTabTitles: Bool?
     private var tabOrder: [String]?
 
     static let glassTintRange = 0.0...0.45
     private static let defaultGlassTint = 0.26
 
     init() {}
+
+    var showTabTitles: Bool {
+        get { hideTabTitles != true }
+        set { hideTabTitles = newValue ? nil : true }
+    }
 
     var glassTintOpacity: Double {
         get { glassTintStrength ?? Self.defaultGlassTint }

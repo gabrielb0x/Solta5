@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.8] — 2026-12-05
+
+- Add an appearance setting to show tab titles or use icons only in the Liquid Glass tab bar.
+
 ## [2.1.7] — 2026-12-05
 
 - Fix remaining range staying blank when the scooter reports its normal 100-metre odometer steps. The estimator can also use those steps when the motion flag is missing.

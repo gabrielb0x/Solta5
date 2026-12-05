@@ -71,6 +71,7 @@ struct AppearanceSettingsView: View {
             }
             Section("Tab bar") {
                 NavigationLink("Tab order") { TabOrderSettingsView() }
+                Toggle("Show tab titles", isOn: $appearance.options.showTabTitles)
                 Toggle("Scooter status", isOn: $appearance.options.tabScooterStatus)
                 Toggle("Minimize while scrolling", isOn: $appearance.options.minimizeTabBar)
             }
