@@ -48,6 +48,31 @@ final class RideRangeEstimatorTests: XCTestCase {
         XCTAssertEqual(value.wattHoursPerKilometer, 300 / 18, accuracy: 1e-8)
     }
 
+    func testOdometerFirmwareStepsDoNotRestartWarmup() throws {
+        for motion in [true, nil] as [Bool?] {
+            var estimator = RideRangeEstimator()
+            var nextPoll = 0.13
+            for tick in 0...480 {
+                let time = Double(tick) * 0.25
+                if time >= nextPoll {
+                    // At 20 km/h this firmware accumulates 27 m per five-sample batch,
+                    // and publishes the cumulative odometer when another 100 m is crossed.
+                    let batches = Int(nextPoll / 5.05)
+                    let odometerKm = 1_234.0 + Double(batches * 27 / 100) * 0.1
+                    estimator.recordDistance(odometerKm: odometerKm, moving: motion, at: nextPoll)
+                    nextPoll += 1.5
+                }
+                estimator.recordPower(watts: 325, isCharging: false, at: time)
+                if tick == 240 { XCTAssertNil(estimate(estimator)) }
+                if tick == 420 { XCTAssertNotNil(estimate(estimator)) }
+            }
+
+            let value = try XCTUnwrap(estimate(estimator))
+            XCTAssertEqual(value.wattHoursPerKilometer, 325 / 20, accuracy: 2.5)
+            XCTAssertGreaterThan(value.kilometers, 10)
+        }
+    }
+
     func testMoreRecentHighConsumptionReducesRange() throws {
         var ride = Ride()
         ride.record(0...1_000)

@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.7] — 2026-12-05
+
+- Fix remaining range staying blank when the scooter reports its normal 100-metre odometer steps. The estimator can also use those steps when the motion flag is missing.
+
 ## [2.1.6] — 2026-12-04
 
 - Home displays the remaining battery capacity in mAh reported by the scooter’s BMS.

@@ -22,7 +22,7 @@ public struct RideRangeEstimator: Sendable {
         let start: TimeInterval
         let end: TimeInterval
         let kilometers: Double
-        let moving: Bool
+        let moving: Bool?
     }
 
     private struct Consumption: Sendable {
@@ -51,8 +51,11 @@ public struct RideRangeEstimator: Sendable {
     private static let resetGap: TimeInterval = 60
     private static let rideStopDuration: TimeInterval = 60
     private static let minimumMovingTime: TimeInterval = 90
+    private static let maximumUnconfirmedMotionTime: TimeInterval = 30
     private static let minimumDistance = 0.5
-    private static let odometerStep = 0.01
+    // BLE 2.7.0_0015 publishes sumMileage in 100 m steps, regardless of poll cadence.
+    private static let odometerStep = 0.1
+    private static let distanceEpsilon = 1e-8
     private static let minimumConsumption = 8.0
     private static let chargeReserve = 5.0
 
@@ -66,6 +69,7 @@ public struct RideRangeEstimator: Sendable {
     private var waitingForDeparture = false
     private var charging = false
     private var movingTime: TimeInterval = 0
+    private var unconfirmedMotionTime: TimeInterval = 0
     private var tripDistance = 0.0
     private var recent = Consumption()
     private var longer = Consumption()
@@ -112,8 +116,9 @@ public struct RideRangeEstimator: Sendable {
         guard let previous else { return }
         let seconds = time - previous.time
         let kilometers = odometerKm - previous.odometerKm
-        // Account for odometer rounding even across short sample intervals.
-        guard kilometers >= 0, kilometers <= Self.odometerStep + seconds * 80 / 3_600 else {
+        // A step can arrive immediately after a poll that still saw the old value.
+        guard kilometers >= 0,
+              kilometers <= Self.odometerStep + Self.distanceEpsilon + seconds * 80 / 3_600 else {
             clearHistory()
             return
         }
@@ -123,10 +128,10 @@ public struct RideRangeEstimator: Sendable {
             return
         }
         guard seconds <= Self.maximumDistanceGap else {
-            stationarySince = measuredMovement ? nil : time
+            stationarySince = moving == false && !measuredMovement ? time : nil
             return
         }
-        if measuredMovement {
+        if measuredMovement || moving == nil {
             stationarySince = nil
         } else {
             let stoppedAt = stationarySince ?? time
@@ -137,7 +142,7 @@ public struct RideRangeEstimator: Sendable {
             }
         }
         pendingIntervals.append(Interval(start: previous.time, end: time, kilometers: kilometers,
-                                         moving: measuredMovement))
+                                         moving: moving))
         let expired = pendingIntervals.prefix { interval in time - interval.end > Self.pairingWindow }.count
         let excess = max(0, pendingIntervals.count - 16)
         if max(expired, excess) > 0 { pendingIntervals.removeFirst(max(expired, excess)) }
@@ -150,7 +155,8 @@ public struct RideRangeEstimator: Sendable {
         stateOfCharge: Double?, capacityWh: Double, batteryHealthPercent: Double?, batteryTemperatureC: Double?
     ) -> Estimate? {
         guard let stateOfCharge, (0...100).contains(stateOfCharge), capacityWh.isFinite, capacityWh > 0,
-              tripDistance >= Self.minimumDistance, movingTime >= Self.minimumMovingTime, longer.dischargedWh >= 2,
+              tripDistance + Self.distanceEpsilon >= Self.minimumDistance,
+              movingTime >= Self.minimumMovingTime, longer.dischargedWh >= 2,
               let recentRate = recent.rate, let longRate = longer.rate else { return nil }
         let health = batteryHealthPercent.flatMap { (1...100).contains($0) ? $0 / 100 : nil } ?? 1
         let coldAllowance = batteryTemperatureC.flatMap { temperature -> Double? in
@@ -171,9 +177,20 @@ public struct RideRangeEstimator: Sendable {
             processed += 1
             guard interval.start >= first.time else { continue }
             let energy = alignedEnergy(interval)
+            if latestAlignedAt != interval.start || interval.moving == false { unconfirmedMotionTime = 0 }
+            let seconds = interval.end - interval.start
+            if interval.moving == true || (interval.moving == false && interval.kilometers > 0) {
+                movingTime += seconds
+            } else if interval.moving == nil {
+                unconfirmedMotionTime = min(Self.maximumUnconfirmedMotionTime, unconfirmedMotionTime + seconds)
+            }
+            if interval.kilometers > 0 {
+                // Progress confirms some movement during the plateau if the motion property was missing.
+                movingTime += unconfirmedMotionTime
+                unconfirmedMotionTime = 0
+            }
             latestAlignedAt = interval.end
             tripDistance += interval.kilometers
-            if interval.moving { movingTime += interval.end - interval.start }
             recent.add(kilometers: interval.kilometers, dischargedWh: energy.draw, regeneratedWh: energy.recovered, horizon: 0.6)
             longer.add(kilometers: interval.kilometers, dischargedWh: energy.draw, regeneratedWh: energy.recovered, horizon: 3)
         }
@@ -211,6 +228,7 @@ public struct RideRangeEstimator: Sendable {
         stationarySince = nil
         waitingForDeparture = false
         movingTime = 0
+        unconfirmedMotionTime = 0
         tripDistance = 0
         recent = Consumption()
         longer = Consumption()
