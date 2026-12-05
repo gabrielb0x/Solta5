@@ -26,6 +26,7 @@ struct Solta5App: App {
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.appAppearance) private var appearance
+    @State private var settingsPath: [SettingsView.Destination] = []
 
     var body: some View {
         TabView(selection: $model.tab) {
@@ -35,7 +36,7 @@ struct RootView: View {
                     case .home: HomeView()
                     case .scooter: ScooterView()
                     case .trips: TripsView()
-                    case .settings: SettingsView()
+                    case .settings: SettingsView(path: $settingsPath)
                     }
                 } label: {
                     if appearance.showTabTitles {
@@ -49,6 +50,8 @@ struct RootView: View {
         }
         .tabBarMinimizeBehavior(appearance.minimizeTabBar ? .onScrollDown : .never)
         .modifier(ScooterAccessoryModifier(model: model, visible: appearance.tabScooterStatus))
+        // The system can retain the previous title when a native tab changes to an icon.
+        .id(appearance.showTabTitles)
         .fullScreenCover(isPresented: Binding(get: { model.rideMode }, set: { model.setRideMode($0) })) {
             RideModeView().environmentObject(model)
         }

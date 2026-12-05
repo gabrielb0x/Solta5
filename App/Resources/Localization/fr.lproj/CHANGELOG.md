@@ -1,5 +1,9 @@
 # Nouveautés
 
+## [2.1.9] — 2026-12-05
+
+- La barre d’onglets s’actualise immédiatement quand on affiche ou masque ses titres.
+
 ## [2.1.8] — 2026-12-05
 
 - Un réglage d’apparence permet d’afficher les titres des onglets ou seulement leurs icônes dans la barre Liquid Glass.

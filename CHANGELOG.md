@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.9] — 2026-12-05
+
+- Refresh the native tab bar immediately when switching between titles and icons only.
+
 ## [2.1.8] — 2026-12-05
 
 - Add an appearance setting to show tab titles or use icons only in the Liquid Glass tab bar.

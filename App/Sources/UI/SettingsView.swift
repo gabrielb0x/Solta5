@@ -3,15 +3,16 @@ import SwiftUI
 import UIKit
 
 struct SettingsView: View {
+    enum Destination: Hashable { case appearance }
+
     @Environment(\.openURL) private var openURL
+    @Binding var path: [Destination]
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             SettingsPage("Settings") {
                 Section("App") {
-                    NavigationLink {
-                        AppearanceSettingsView()
-                    } label: {
+                    NavigationLink(value: Destination.appearance) {
                         RowLabel(title: "Appearance & Display", icon: "paintpalette")
                     }
                     Button {
@@ -58,6 +59,11 @@ struct SettingsView: View {
                     Text("About")
                 } footer: {
                     Text("Unsigned build — install with AltStore, SideStore or Sideloadly. Solta5 never touches the firmware.")
+                }
+            }
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .appearance: AppearanceSettingsView()
                 }
             }
         }
