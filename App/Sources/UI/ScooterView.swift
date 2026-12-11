@@ -57,6 +57,7 @@ private struct ScooterForm: View {
                 OfflineSection(profile: profile)
             }
             BatterySection(live: live, snapshot: profile.snapshot)
+            TirePressureSection(profile: profile, live: live)
             DeviceSection(live: live, profile: profile)
             manageSection
         }
@@ -333,11 +334,6 @@ private struct DeviceSection: View {
                 LabeledContent("Battery firmware", value: model.properties["4.3"]?.raw ?? "—")
                 if let chip = model.deviceInfo?.chip { LabeledContent("Bluetooth chip", value: chip) }
                 LabeledContent("Scooter temperature", value: model.num("3.3").map { "\(Fmt.whole($0)) °C" } ?? "—")
-                if let tire = Catalog.tireMaintenance(model.properties["3.7"]?.raw) {
-                    LabeledContent("Tyre reminder", value: tire.reminderOn
-                                   ? "Every \(tire.intervalDays) days · \(tire.remainingDays) left"
-                                   : "Off")
-                }
                 LabeledContent("Made", value: Fmt.ymd(model.properties["4.1"]?.raw) ?? "—")
                 LabeledContent("Activated", value: Fmt.ymd(model.properties["3.8"]?.raw) ?? "—")
             } else if let snap = profile.snapshot {

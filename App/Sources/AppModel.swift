@@ -25,6 +25,13 @@ struct ScooterProfile: Codable, Identifiable, Equatable {
     var mac: String?
     var did: String?
     var snapshot: ScooterSnapshot?
+    var tirePressures: TirePressureReading? = nil
+}
+
+struct TirePressureReading: Codable, Equatable {
+    let frontBar: Double?
+    let rearBar: Double?
+    let measuredAt: Date
 }
 
 struct EventLine: Identifiable, Equatable {
@@ -136,6 +143,15 @@ final class AppModel: ObservableObject {
     @Published var notice: String?
     @Published var busyKeys: Set<String> = []
     @Published var controlMessage: String?
+    @Published private(set) var tireReminderError: String?
+    var tireReminderBusy: Bool { tireReminderWork != nil }
+    var tireMaintenance: TireMaintenance? {
+        guard phase == .ready, tcodes[TireMaintenance.propertyKey] == TireMaintenance.typeCode else { return nil }
+        return Catalog.tireMaintenance(storedProperties[TireMaintenance.propertyKey]?.raw)
+    }
+    var tireReminderUnavailable: Bool {
+        phase == .ready && storedProperties[TireMaintenance.propertyKey] != nil && tireMaintenance == nil
+    }
     /// Values sent to the scooter and not yet confirmed — shown right away so controls feel instant.
     @Published private(set) var pendingValues: [String: Int] = [:]
     /// The scooter reports miles (3.5 = 0); distances and speeds are already converted.
@@ -181,6 +197,22 @@ final class AppModel: ObservableObject {
     private var unitMult = 1.0
     private var eventSeq = 0
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
+    private struct TireReminderChange {
+        let payload: [UInt8]
+        let intervalDays: Int
+        let enabled: Bool
+        let restartsClock: Bool
+
+        func matches(_ reminder: TireMaintenance) -> Bool {
+            guard reminder.intervalDays == intervalDays, reminder.reminderOn == enabled else { return false }
+            return !restartsClock || reminder.remainingDays == intervalDays
+        }
+    }
+    private enum TireReminderWork {
+        case write(TireReminderChange)
+        case confirm(TireReminderChange, due: TimeInterval, deadline: TimeInterval)
+    }
+    @Published private var tireReminderWork: TireReminderWork?
     private var pendingReadbacks: [String: (due: TimeInterval, canRetry: Bool)] = [:]
     /// Ad-hoc reads queued by the developer explorer, served by the poll loop.
     private var pendingProbes: [(Int, Int)] = []
@@ -232,6 +264,7 @@ final class AppModel: ObservableObject {
     /// Fields to populate first in the slower rotation.
     private static let priorityKeys: [(Int, Int)] = [
         (1, 7), (1, 1), (2, 3), (2, 2), (2, 4), (1, 8), (2, 7), (2, 6), (2, 8), (1, 9),
+        (TireMaintenance.serviceID, TireMaintenance.propertyID),
     ]
 
     private var cancellables = Set<AnyCancellable>()
@@ -559,6 +592,24 @@ final class AppModel: ObservableObject {
         if currentProfile?.id == profile.id { currentProfile = profiles[idx] }
     }
 
+    func updateTirePressures(frontBar: Double?, rearBar: Double?, for profile: ScooterProfile) {
+        guard [frontBar, rearBar].compactMap({ $0 }).allSatisfy({ $0.isFinite && $0 >= 0 }),
+              let index = profiles.firstIndex(where: {
+                  $0.id == profile.id || (profile.mac != nil && $0.mac == profile.mac)
+              }) else { return }
+        let reading: TirePressureReading? = if frontBar == nil && rearBar == nil {
+            nil
+        } else {
+            TirePressureReading(frontBar: frontBar, rearBar: rearBar, measuredAt: Date())
+        }
+        profiles[index].tirePressures = reading
+        if currentProfile?.id == profiles[index].id ||
+            (profile.mac != nil && currentProfile?.mac == profile.mac) {
+            currentProfile?.tirePressures = reading
+        }
+        saveProfiles()
+    }
+
     // MARK: - Connect
 
     /// The user tapped a nearby device.
@@ -632,6 +683,7 @@ final class AppModel: ObservableObject {
         errorText = nil
         notice = nil
         controlMessage = nil
+        tireReminderError = nil
         setStatus(.connecting, L10n.format("Connecting to %@…", profile.name))
         let connectionGeneration = generation
         do {
@@ -657,6 +709,7 @@ final class AppModel: ObservableObject {
             // Save the profile only once the key is proven by a successful login.
             if let idx = profiles.firstIndex(where: { $0.id == profile.id || ($0.mac != nil && $0.mac == profile.mac) }) {
                 profile.snapshot = profile.snapshot ?? profiles[idx].snapshot
+                profile.tirePressures = profiles[idx].tirePressures
                 profiles[idx] = profile
             } else {
                 profiles.append(profile)
@@ -723,6 +776,8 @@ final class AppModel: ObservableObject {
         spec = nil
         liveTelemetry.reset()
         pendingSets.removeAll()
+        tireReminderWork = nil
+        tireReminderError = nil
         pendingReadbacks.removeAll()
         pendingProbes.removeAll()
         pendingActions.removeAll()
@@ -1357,6 +1412,8 @@ final class AppModel: ObservableObject {
                   next.value.due <= ProcessInfo.processInfo.systemUptime {
             pendingReadbacks.removeValue(forKey: next.key)
             await readBack(spec, key: next.key, canRetry: next.value.canRetry)
+        } else if let tireReminderWork, await performTireReminderWork(tireReminderWork, using: spec) {
+            return
         } else if !pendingProbes.isEmpty {
             let (siid, piid) = pendingProbes.removeFirst()
             await readProbe(spec, siid, piid)
@@ -1415,6 +1472,65 @@ final class AppModel: ObservableObject {
             addEvent("\(label): error \(error)")
             controlMessage = L10n.format("Could not change %@: %@", label.lowercased(), String(describing: error))
         }
+    }
+
+    // MARK: - Tire pressure reminder
+
+    func setTireReminder(enabled: Bool, intervalDays: Int) {
+        guard let reminder = tireMaintenance,
+              reminder.reminderOn != enabled || reminder.intervalDays != intervalDays else { return }
+        queueTireReminder(enabled ? .enable : .disable, intervalDays: intervalDays)
+    }
+
+    func markTiresChecked() {
+        guard let reminder = tireMaintenance, reminder.reminderOn else { return }
+        queueTireReminder(.restart, intervalDays: reminder.intervalDays == 0 ? 30 : reminder.intervalDays)
+    }
+
+    private func queueTireReminder(_ command: TireMaintenance.Command, intervalDays: Int) {
+        guard sceneIsActive, !tireReminderBusy, let payload = command.payload(intervalDays: intervalDays) else { return }
+        tireReminderError = nil
+        tireReminderWork = .write(TireReminderChange(payload: payload, intervalDays: intervalDays,
+                                                     enabled: command != .disable,
+                                                     restartsClock: command == .restart))
+    }
+
+    /// Runs on the same poll loop as all other spec requests, including readback.
+    private func performTireReminderWork(_ work: TireReminderWork, using spec: SpecClient) async -> Bool {
+        switch work {
+        case .write(let change):
+            do {
+                let result = try await spec.set(siid: TireMaintenance.serviceID, piid: TireMaintenance.propertyID,
+                                                typeCode: TireMaintenance.typeCode, value: change.payload, timeoutMs: 2_500)
+                guard spec === self.spec, !Task.isCancelled else { return true }
+                if result.ok {
+                    // The scooter applies this setting asynchronously in its reminder cycle.
+                    let now = ProcessInfo.processInfo.systemUptime
+                    tireReminderWork = .confirm(change, due: now + 1.2, deadline: now + 5)
+                } else {
+                    tireReminderError = L10n.text("The scooter did not accept the tire reminder change.")
+                    tireReminderWork = nil
+                }
+            } catch {
+                guard spec === self.spec, !Task.isCancelled else { return true }
+                tireReminderError = L10n.text("The scooter did not accept the tire reminder change.")
+                tireReminderWork = nil
+            }
+        case .confirm(let change, let due, let deadline):
+            guard ProcessInfo.processInfo.systemUptime >= due else { return false }
+            let reading = await readOne(spec, TireMaintenance.serviceID, TireMaintenance.propertyID, timeoutMs: 1_000)
+            guard spec === self.spec, !Task.isCancelled else { return true }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let reminder = Catalog.tireMaintenance(reading?.raw), change.matches(reminder) {
+                tireReminderWork = nil
+            } else if now < deadline {
+                tireReminderWork = .confirm(change, due: now + 0.6, deadline: deadline)
+            } else {
+                tireReminderError = L10n.text("The scooter has not confirmed the tire reminder change.")
+                tireReminderWork = nil
+            }
+        }
+        return true
     }
 
     // MARK: - Developer tools (opt-in)

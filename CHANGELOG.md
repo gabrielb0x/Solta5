@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.10] — 2026-12-11
+
+- Record the latest front and rear tire pressures from a gauge, with the date of the check saved for each scooter.
+- View, configure and restart the 5 Pro’s built-in tire check reminder over Bluetooth.
+
 ## [2.1.9] — 2026-12-05
 
 - Refresh the native tab bar immediately when switching between titles and icons only.

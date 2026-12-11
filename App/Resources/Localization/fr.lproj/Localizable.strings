@@ -10,6 +10,8 @@
 "%@ readings · %@" = "%1$@ mesures · %2$@";
 "%@ timed out — is the scooter on and close by?" = "Délai dépassé pour « %@ ». La trottinette est-elle allumée et à proximité ?";
 "%lld h %02lld min" = "%lld h %02lld min";
+"%lld day" = "%lld jour";
+"%lld days" = "%lld jours";
 "%lld min" = "%lld min";
 "1 min" = "1 min";
 "10 s" = "10 s";
@@ -94,6 +96,7 @@
 "Charging" = "En charge";
 "Chart smoothing" = "Lissage des courbes";
 "Chart window" = "Fenêtre du graphique";
+"Check interval" = "Fréquence du contrôle";
 "Checking…" = "Vérification…";
 "Choose a PIN of 4 digits or more. Solta5 asks for it before unlocking the scooter." = "Choisissez un code PIN d’au moins quatre chiffres. Solta5 le demandera pour déverrouiller la trottinette.";
 "Choose English or French in iOS Settings." = "Choisissez l’anglais ou le français dans les réglages iOS.";
@@ -108,6 +111,7 @@
 "Connect automatically" = "Connexion automatique";
 "connect failed: %@" = "échec de la connexion (%@)";
 "Connect once to load the ride log." = "Connectez la trottinette pour charger son journal.";
+"Connect to manage the scooter’s tire reminder." = "Connectez la trottinette pour gérer son rappel pneus.";
 "Connect to see the battery's health and history." = "Connectez la trottinette pour voir l’état et l’historique de la batterie.";
 "Connect to the scooter to use the live tools." = "Connectez la trottinette pour utiliser les outils en direct.";
 "Connect your scooter to see power, average speed and motor heating estimates." = "Connectez votre trottinette pour voir la puissance, la vitesse moyenne et l’échauffement moteur estimé.";
@@ -149,6 +153,7 @@
 "Diagnostics" = "Diagnostics";
 "Disconnect" = "Déconnecter";
 "Distance" = "Distance";
+"Done" = "Terminé";
 "Double-tap to turn it off." = "Touchez deux fois pour désactiver.";
 "Double-tap to turn it on." = "Touchez deux fois pour activer.";
 "Drag the handles to change the order of the tab bar." = "Glissez les poignées pour réorganiser la barre d’onglets.";
@@ -167,7 +172,9 @@
 "Energy returned" = "Énergie récupérée";
 "Energy supplied" = "Énergie consommée";
 "Enter a key manually" = "Saisir une clé manuellement";
+"Enter a valid pressure in bar." = "Saisissez une pression valide en bar.";
 "Enter key" = "Saisir la clé";
+"Enter the pressures from the same check. Leave a field blank to clear that wheel’s reading." = "Saisissez les pressions relevées lors du même contrôle. Laissez un champ vide pour effacer la mesure de ce pneu.";
 "Est. temp. rise" = "Hausse de temp. estimée";
 "Estimated energy covers %@ of the recording with known power direction. Gaps over 3 s are excluded." = "L’estimation d’énergie couvre %@ de l’enregistrement avec un sens de puissance connu. Les coupures de plus de 3 s sont exclues.";
 "Estimated energy magnitude covers %@ of the recording. Power direction was unavailable for this estimate." = "L’estimation en valeur absolue couvre %@ de l’enregistrement. Le sens de la puissance est inconnu pour cette estimation.";
@@ -192,6 +199,7 @@
 "Forget %@?" = "Oublier %@ ?";
 "Forget scooter" = "Oublier la trottinette";
 "Forget this scooter" = "Oublier cette trottinette";
+"Front tire" = "Pneu avant";
 "Frosted" = "Dépoli";
 "Full ride" = "Trajet entier";
 "General" = "Général";
@@ -261,7 +269,9 @@
 "Made" = "Fabrication";
 "Max speed" = "Vitesse maximale";
 "MCU firmware" = "Micrologiciel du contrôleur";
+"Mark tires as checked" = "Marquer les pneus comme contrôlés";
 "Mean speed readings" = "Moyenne des vitesses relevées";
+"Measured on" = "Mesuré le";
 "Measurement" = "Valeur mesurée";
 "Medium" = "Moyen";
 "Method" = "Méthode";
@@ -285,6 +295,7 @@
 "Never" = "Jamais";
 "New QR code" = "Nouveau code QR";
 "Next" = "Suivant";
+"Next check in" = "Prochain contrôle dans";
 "Next page" = "Page suivante";
 "No" = "Non";
 "no answer" = "aucune réponse";
@@ -342,6 +353,7 @@
 "Power direction" = "Sens de la puissance";
 "Preparing chart…" = "Préparation du graphique…";
 "Preparing export…" = "Préparation de l’export…";
+"Pressure check due" = "Pression à contrôler";
 "Preview" = "Aperçu";
 "Previous page" = "Page précédente";
 "Production date" = "Date de fabrication";
@@ -368,6 +380,9 @@
 "Readings are saved as the phone receives them, including in the background when iOS delivers Bluetooth updates." = "Les mesures sont enregistrées à leur réception, même en arrière-plan quand iOS transmet les données Bluetooth.";
 "Recent trend" = "Évolution récente";
 "Reconnect to resume or save the readings collected so far." = "Reconnectez la trottinette pour reprendre ou sauvegardez les mesures déjà reçues.";
+"Rear tire" = "Pneu arrière";
+"Record readings from a pressure gauge. The scooter sends a calendar reminder for tire checks." = "Enregistrez les pressions relevées au manomètre. La trottinette fournit un rappel périodique pour le contrôle des pneus.";
+"Record tire pressures" = "Saisir les pressions";
 "Recorded at" = "Enregistré le";
 "Recorded ride" = "Trajet enregistré";
 "Recording" = "Enregistrement en cours";
@@ -381,6 +396,7 @@
 "Release history will appear here as it becomes available." = "L’historique des versions s’affichera ici.";
 "Reload" = "Actualiser";
 "Remaining capacity" = "Capacité restante";
+"Remind me to check the tires" = "Rappel de contrôle des pneus";
 "Remove PIN" = "Supprimer le code PIN";
 "Rename" = "Renommer";
 "Rename scooter" = "Renommer la trottinette";
@@ -509,7 +525,9 @@
 "The saved readings could not be opened." = "Impossible d’ouvrir les mesures sauvegardées.";
 "The saved readings for this ride will be removed from this iPhone." = "Les mesures sauvegardées de ce trajet seront supprimées de cet iPhone.";
 "the scooter" = "la trottinette";
+"The scooter did not accept the tire reminder change." = "La trottinette n’a pas accepté la modification du rappel pneus.";
 "The scooter estimates average speed from distance and time." = "La trottinette estime la vitesse moyenne à partir de la distance et du temps.";
+"The scooter has not confirmed the tire reminder change." = "La trottinette n’a pas confirmé la modification du rappel pneus.";
 "the scooter is not connected" = "la trottinette est déconnectée";
 "The scooter key is missing or invalid — load it from your account again." = "La clé de la trottinette est manquante ou invalide. Récupérez-la de nouveau depuis votre compte.";
 "The scooter looks off but stays reachable over Bluetooth." = "La trottinette semble éteinte et reste joignable par Bluetooth.";
@@ -534,6 +552,8 @@
 "Time window" = "Fenêtre temporelle";
 "Tint strength" = "Intensité de la teinte";
 "Tinted" = "Teinté";
+"Tire pressure" = "Pression des pneus";
+"Tire reminder unavailable" = "Rappel des pneus indisponible";
 "Tire service" = "Entretien des pneus";
 "Top speed" = "Vitesse maximale";
 "Total charge time" = "Durée totale de charge";
@@ -582,6 +602,7 @@
 "Waiting for confirmation…" = "En attente de confirmation…";
 "Waiting for reading" = "En attente d’une mesure";
 "Waiting for ride data" = "En attente des données du trajet";
+"Waiting for the tire reminder" = "En attente du rappel pneus";
 "Walk" = "Marche";
 "weak" = "faible";
 "Weak" = "Faible";

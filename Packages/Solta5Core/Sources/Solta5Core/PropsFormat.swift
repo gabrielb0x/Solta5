@@ -28,9 +28,32 @@ public struct BatteryExtremes: Equatable {
 
 /// 3.7 (TIRE_MAINTENANCE): decimal "[state][interval days][remaining days]".
 public struct TireMaintenance: Equatable {
-    public let reminderOn: Bool
+    public static let serviceID = 3
+    public static let propertyID = 7
+    public static let typeCode = 10
+    public static let propertyKey = "\(serviceID).\(propertyID)"
+
+    public enum State: Int, Equatable {
+        case active = 0
+        case due = 1
+        case off = 2
+    }
+
+    public enum Command: String, Equatable {
+        case enable = "0"
+        case disable = "2"
+        case restart = "3"
+
+        public func payload(intervalDays: Int) -> [UInt8]? {
+            guard (1...999).contains(intervalDays) else { return nil }
+            return Array((rawValue + String(format: "%03d", intervalDays)).utf8)
+        }
+    }
+
+    public let state: State
     public let intervalDays: Int
-    public let remainingDays: Int
+    public let remainingDays: Int?
+    public var reminderOn: Bool { state != .off }
 }
 
 /// A single property rendered for display (the Swift analogue of the object
@@ -108,11 +131,15 @@ extension Catalog {
 
     public static func tireMaintenance(_ raw: String?) -> TireMaintenance? {
         let s = (raw ?? "").trimmingCharacters(in: .whitespaces)
-        guard s.count >= 7, s.allSatisfy({ $0.isNumber }) else { return nil }
-        let arr = Array(s)
-        return TireMaintenance(reminderOn: arr[0] != "2",
-                               intervalDays: Int(String(arr[1..<4])) ?? 0,
-                               remainingDays: Int(String(arr[4..<7])) ?? 0)
+        let digits = Array(s.utf8)
+        guard (7...9).contains(digits.count), digits.allSatisfy({ (48...57).contains($0) }),
+              let state = TireMaintenance.State(rawValue: Int(digits[0]) - 48),
+              let interval = Int(String(decoding: digits[1..<4], as: UTF8.self)),
+              let remaining = UInt16(String(decoding: digits[4...], as: UTF8.self)) else { return nil }
+        // The firmware prints an unsigned subtraction. Due and disabled states take precedence,
+        // and a value above the interval cannot be a valid countdown.
+        let remainingDays = state == .active && interval > 0 && Int(remaining) <= interval ? Int(remaining) : nil
+        return TireMaintenance(state: state, intervalDays: interval, remainingDays: remainingDays)
     }
 
     public static func batteryInfo(_ raw: String?) -> BatteryInfo? {
@@ -139,7 +166,15 @@ extension Catalog {
             let s = raw.trimmingCharacters(in: .whitespaces)
             return s.isEmpty ? "empty" : s
         }
-        return "reminder \(t.reminderOn ? "on" : "off"), interval \(t.intervalDays) days, remaining \(t.remainingDays) days"
+        switch t.state {
+        case .off:
+            return "reminder off, interval \(t.intervalDays) days"
+        case .due:
+            return "inspection due, interval \(t.intervalDays) days"
+        case .active:
+            let interval = "reminder on, interval \(t.intervalDays) days"
+            return t.remainingDays.map { "\(interval), remaining \($0) days" } ?? interval
+        }
     }
 
     static func fmtMoreBattery(_ raw: String) -> String {
@@ -234,6 +269,11 @@ extension Catalog {
                                      type: typeStr, secret: false, text: "unavailable", num: nil,
                                      rides: nil, groups: groups, raw: asString(decoded))
         }
+        if key == TireMaintenance.propertyKey, tcode != TireMaintenance.typeCode {
+            return FormattedProperty(key: key, siid: siid, piid: piid, name: name, label: label,
+                                     type: typeStr, secret: false, text: "unavailable", num: nil,
+                                     rides: nil, groups: groups)
+        }
         var num: Double?
         if let v = isNum(decoded) {
             if let (mul, unit) = units[name] {
@@ -245,7 +285,7 @@ extension Catalog {
 
         var text: String
         var rides: [RideRecord]?
-        if key == "3.7" {
+        if key == TireMaintenance.propertyKey {
             text = fmtTire(asString(decoded))
         } else if key == "4.7" {
             text = fmtMoreBattery(asString(decoded))

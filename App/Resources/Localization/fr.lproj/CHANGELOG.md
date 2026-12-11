@@ -1,5 +1,10 @@
 # Nouveautés
 
+## [2.1.10] — 2026-12-11
+
+- Enregistre les dernières pressions mesurées au manomètre à l’avant et à l’arrière, avec la date du contrôle pour chaque trottinette.
+- Affiche, configure et relance par Bluetooth le rappel de contrôle des pneus intégré à la 5 Pro.
+
 ## [2.1.9] — 2026-12-05
 
 - La barre d’onglets s’actualise immédiatement quand on affiche ou masque ses titres.

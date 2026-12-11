@@ -181,9 +181,39 @@ final class SpecPropsTests: XCTestCase {
 
     func testTireMaintenance() {
         XCTAssertEqual(Catalog.tireMaintenance("2030030"),
-                       TireMaintenance(reminderOn: false, intervalDays: 30, remainingDays: 30))
+                       TireMaintenance(state: .off, intervalDays: 30, remainingDays: nil))
+        XCTAssertEqual(Catalog.tireMaintenance("0030017"),
+                       TireMaintenance(state: .active, intervalDays: 30, remainingDays: 17))
+        XCTAssertEqual(Catalog.tireMaintenance("1030030"),
+                       TireMaintenance(state: .due, intervalDays: 30, remainingDays: nil))
+        XCTAssertEqual(Catalog.tireMaintenance("003065535"),
+                       TireMaintenance(state: .active, intervalDays: 30, remainingDays: nil))
+        XCTAssertEqual(Catalog.tireMaintenance("103065535")?.state, .due)
         XCTAssertEqual(Catalog.tireMaintenance("1090012")?.reminderOn, true)
-        XCTAssertNil(Catalog.tireMaintenance("abc"))
+        XCTAssertEqual(Catalog.tireMaintenance("2030030")?.reminderOn, false)
+        for malformed in ["abc", "4030017", "003001", "003065536", "0٣00017", "0030000000"] {
+            XCTAssertNil(Catalog.tireMaintenance(malformed))
+        }
+    }
+
+    func testTireMaintenanceCommandsUseFourASCIIDigits() {
+        XCTAssertEqual(TireMaintenance.Command.enable.payload(intervalDays: 9), Array("0009".utf8))
+        XCTAssertEqual(TireMaintenance.Command.disable.payload(intervalDays: 30), Array("2030".utf8))
+        XCTAssertEqual(TireMaintenance.Command.restart.payload(intervalDays: 60), Array("3060".utf8))
+        XCTAssertEqual(TireMaintenance.Command.enable.payload(intervalDays: 999), Array("0999".utf8))
+        for days in [-1, 0, 1000] {
+            XCTAssertNil(TireMaintenance.Command.enable.payload(intervalDays: days))
+        }
+    }
+
+    func testTireMaintenanceUsesTextProperty() {
+        let due = Catalog.format(siid: 3, piid: 7, tcode: 10, value: Array("1030030".utf8))
+        XCTAssertEqual(Catalog.tireMaintenance(due.raw)?.state, .due)
+        XCTAssertEqual(due.text, "inspection due, interval 30 days")
+
+        let incorrectType = Catalog.format(siid: 3, piid: 7, tcode: 5, value: Bytes.u32le(1_030_030))
+        XCTAssertNil(Catalog.tireMaintenance(incorrectType.raw))
+        XCTAssertEqual(incorrectType.text, "unavailable")
     }
 
     func testSessionNonceDerivation() {
