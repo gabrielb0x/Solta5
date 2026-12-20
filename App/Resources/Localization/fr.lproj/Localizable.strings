@@ -256,6 +256,9 @@
 "Lock alarm" = "Alarme antivol";
 "Lock it when you park." = "Verrouillez la trottinette lorsque vous la stationnez.";
 "Lock the scooter?" = "Verrouiller la trottinette ?";
+"Request lock on connect" = "Demander le verrouillage à la connexion";
+"Ask to lock the parked scooter when a foreground connection is established." = "Propose de verrouiller la trottinette stationnée lors d’une connexion au premier plan.";
+"Confirm that the scooter is parked and completely stopped before locking the motor." = "Confirmez que la trottinette est stationnée et complètement à l’arrêt avant de verrouiller le moteur.";
 "Locked" = "Verrouillée";
 "Log 1" = "Journal 1";
 "Log 2" = "Journal 2";

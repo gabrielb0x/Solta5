@@ -1,5 +1,9 @@
 # Changelog
 
+## [2.1.11] — 2026-12-20
+
+- Add an optional lock request when connecting to a parked scooter in the foreground, with confirmation before locking the motor.
+
 ## [2.1.10] — 2026-12-11
 
 - Record the latest front and rear tire pressures from a gauge, with the date of the check saved for each scooter.

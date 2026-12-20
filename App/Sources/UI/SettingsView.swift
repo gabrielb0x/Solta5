@@ -104,6 +104,11 @@ private struct ConnectionSettingsView: View {
                              subtitle: "As soon as your scooter is on nearby, and again if the link drops.",
                              icon: "antenna.radiowaves.left.and.right")
                 }
+                Toggle(isOn: $model.autoLockRequest) {
+                    RowLabel(title: "Request lock on connect",
+                             subtitle: "Ask to lock the parked scooter when a foreground connection is established.",
+                             icon: "lock.shield")
+                }
                 Toggle(isOn: $model.livePush) {
                     RowLabel(title: "Live updates",
                              subtitle: "Shows updates from scooter notifications between Bluetooth reads.",

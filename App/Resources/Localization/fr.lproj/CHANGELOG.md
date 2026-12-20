@@ -1,5 +1,9 @@
 # Nouveautés
 
+## [2.1.11] — 2026-12-20
+
+- Ajoute une demande de verrouillage à la connexion au premier plan, avec confirmation que la trottinette est à l’arrêt avant de verrouiller le moteur.
+
 ## [2.1.10] — 2026-12-11
 
 - Enregistre les dernières pressions mesurées au manomètre à l’avant et à l’arrière, avec la date du contrôle pour chaque trottinette.

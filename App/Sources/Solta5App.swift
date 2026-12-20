@@ -58,6 +58,15 @@ struct RootView: View {
         .sheet(item: $model.pinRequiredDevice) { device in
             SharingPinSheet(device: device).environmentObject(model)
         }
+        .alert("Lock the scooter?", isPresented: Binding(
+            get: { model.connectionLockRequest != nil },
+            set: { if !$0 { model.dismissConnectionLockRequest() } }
+        ), presenting: model.connectionLockRequest) { request in
+            Button("Lock") { model.confirmConnectionLockRequest(request) }
+            Button("Cancel", role: .cancel) { model.cancelConnectionLockRequest() }
+        } message: { _ in
+            Text("Confirm that the scooter is parked and completely stopped before locking the motor.")
+        }
     }
 }
 

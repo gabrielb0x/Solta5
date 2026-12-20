@@ -143,6 +143,7 @@ final class AppModel: ObservableObject {
     @Published var notice: String?
     @Published var busyKeys: Set<String> = []
     @Published var controlMessage: String?
+    @Published private(set) var connectionLockRequest: Int?
     @Published private(set) var tireReminderError: String?
     var tireReminderBusy: Bool { tireReminderWork != nil }
     var tireMaintenance: TireMaintenance? {
@@ -160,6 +161,12 @@ final class AppModel: ObservableObject {
     // Settings
     @Published var autoConnect: Bool { didSet { UserDefaults.standard.set(autoConnect, forKey: AppModel.autoConnectKey) } }
     @Published var autoCruise: Bool { didSet { UserDefaults.standard.set(autoCruise, forKey: AppModel.autoCruiseKey) } }
+    @Published var autoLockRequest: Bool {
+        didSet {
+            UserDefaults.standard.set(autoLockRequest, forKey: Self.autoLockRequestKey)
+            if !autoLockRequest { cancelConnectionLockRequest() }
+        }
+    }
     /// Opt-in developer tools: raw property explorer + experimental writes.
     @Published var developerMode: Bool { didSet { UserDefaults.standard.set(developerMode, forKey: AppModel.developerModeKey) } }
     /// Apply the scooter's own change-pushes between polls (faster live updates).
@@ -197,6 +204,8 @@ final class AppModel: ObservableObject {
     private var unitMult = 1.0
     private var eventSeq = 0
     private var pendingSets: [(key: String, typeCode: Int, value: Int)] = []
+    private var offeredConnectionLockGeneration: Int?
+    private var confirmedConnectionLockUntil: TimeInterval?
     private struct TireReminderChange {
         let payload: [UInt8]
         let intervalDays: Int
@@ -255,6 +264,7 @@ final class AppModel: ObservableObject {
     private let pinKey = "solta5.pin.sha256"
     private static let autoConnectKey = "solta5.autoConnect"
     private static let autoCruiseKey = "solta5.autoCruise"
+    private static let autoLockRequestKey = "solta5.autoLockRequest"
     private static let developerModeKey = "solta5.developerMode"
     private static let livePushKey = "solta5.livePush"
     private static let backgroundReadingsKey = "solta5.backgroundReadings"
@@ -273,6 +283,7 @@ final class AppModel: ObservableObject {
         let defaults = UserDefaults.standard
         autoConnect = defaults.object(forKey: AppModel.autoConnectKey) as? Bool ?? true
         autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
+        autoLockRequest = defaults.bool(forKey: Self.autoLockRequestKey)
         developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
         livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? true
         backgroundReadings = defaults.object(forKey: AppModel.backgroundReadingsKey) as? Bool ?? true
@@ -758,6 +769,7 @@ final class AppModel: ObservableObject {
     }
 
     private func tearDownSession() {
+        cancelConnectionLockRequest()
         rideArchive.setLinkReady(false)
         saveSnapshot(force: true)
         let now = ProcessInfo.processInfo.systemUptime
@@ -809,6 +821,7 @@ final class AppModel: ObservableObject {
     // MARK: - Recording and scene lifecycle
 
     func setSceneActivity(_ scenePhase: ScenePhase) {
+        if scenePhase != .active { cancelConnectionLockRequest() }
         ble.setRSSIMonitoring(scenePhase == .active && phase == .ready)
         switch scenePhase {
         case .active:
@@ -1068,6 +1081,7 @@ final class AppModel: ObservableObject {
 
     private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
         let autoCruiseOnSetup = autoCruise && sceneIsActive
+        let offerLockOnSetup = autoLockRequest && sceneIsActive && !rideArchive.sessionOpen
         var unitsPending = true
         var activePlan: PollPlan?
         while alive(gen) {
@@ -1084,6 +1098,7 @@ final class AppModel: ObservableObject {
                 unitsPending = false
                 await readOne(spec, 3, 5, timeoutMs: 800)
                 if autoCruiseOnSetup, plan == .foreground, sceneIsActive, alive(gen) { await applyAutoCruise(spec) }
+                if offerLockOnSetup, plan == .foreground, alive(gen) { await offerConnectionLock(spec, generation: gen) }
                 continue
             }
             if plan == .foreground, sceneIsActive { await applyPendingWork(spec) }
@@ -1188,6 +1203,8 @@ final class AppModel: ObservableObject {
             if ["1.2", "2.6", "4.5"].contains(key) || siid == 6 { snapshotDirty = true }
         }
         recordRangeProperty(fmt)
+        if key == Self.movingKey, fmt.num != 0 { cancelConnectionLockRequest() }
+        if key == Self.lockKey, fmt.num != 0 { cancelConnectionLockRequest() }
         saveSnapshot()
         return fmt
     }
@@ -1390,7 +1407,46 @@ final class AppModel: ObservableObject {
     /// Lock / unlock. The UI asks for confirmation (and the PIN to unlock) before calling this.
     func setLocked(_ locked: Bool) {
         guard phase == .ready, let w = Catalog.writable[AppModel.lockKey] else { return }
+        cancelConnectionLockRequest()
         enqueue(key: AppModel.lockKey, typeCode: tcodes[AppModel.lockKey] ?? w.type, value: locked ? 1 : 0)
+    }
+
+    // The BLE motion state is cached. Ask the user to confirm that the scooter is parked.
+    private var canRequestConnectionLock: Bool {
+        autoLockRequest && phase == .ready && sceneIsActive && !isInBackground &&
+            !rideMode && !rideArchive.sessionOpen && !rideMotion.isMoving &&
+            !busyKeys.contains(Self.lockKey)
+    }
+
+    private func offerConnectionLock(_ client: SpecClient, generation gen: Int) async {
+        guard canRequestConnectionLock else { return }
+        let lock = await readOne(client, 2, 2, timeoutMs: 800)
+        guard alive(gen), client === spec, canRequestConnectionLock, lock?.num == 0 else { return }
+        let motion = await readOne(client, 2, 7, timeoutMs: 800)
+        guard alive(gen), client === spec, canRequestConnectionLock,
+              motion?.num == 0, num(Self.movingKey) == 0, num(Self.lockKey) == 0 else { return }
+        offeredConnectionLockGeneration = gen
+        connectionLockRequest = gen
+    }
+
+    func dismissConnectionLockRequest() {
+        if connectionLockRequest != nil { connectionLockRequest = nil }
+    }
+
+    func confirmConnectionLockRequest(_ request: Int) {
+        guard offeredConnectionLockGeneration == request else { return }
+        offeredConnectionLockGeneration = nil
+        dismissConnectionLockRequest()
+        guard generation == request, canRequestConnectionLock,
+              num(Self.movingKey) == 0, num(Self.lockKey) == 0 else { return }
+        // A brief, explicitly confirmed request may be processed by the current poll loop.
+        confirmedConnectionLockUntil = ProcessInfo.processInfo.systemUptime + 3
+    }
+
+    func cancelConnectionLockRequest() {
+        offeredConnectionLockGeneration = nil
+        dismissConnectionLockRequest()
+        confirmedConnectionLockUntil = nil
     }
 
     private func enqueue(key: String, typeCode: Int, value: Int) {
@@ -1405,7 +1461,19 @@ final class AppModel: ObservableObject {
     /// Leave a turn for the data scheduler between queued requests.
     private func applyPendingWork(_ spec: SpecClient) async {
         guard sceneIsActive, spec === self.spec else { return }
-        if !pendingSets.isEmpty {
+        if let deadline = confirmedConnectionLockUntil {
+            defer {
+                if confirmedConnectionLockUntil == deadline { confirmedConnectionLockUntil = nil }
+            }
+            guard canRequestConnectionLock, ProcessInfo.processInfo.systemUptime < deadline else { return }
+            let motion = await readOne(spec, 2, 7, timeoutMs: 800)
+            guard spec === self.spec, !Task.isCancelled, canRequestConnectionLock,
+                  confirmedConnectionLockUntil == deadline,
+                  ProcessInfo.processInfo.systemUptime < deadline,
+                  motion?.num == 0, num(Self.movingKey) == 0, num(Self.lockKey) == 0 else { return }
+            confirmedConnectionLockUntil = nil
+            await performSet(spec, key: Self.lockKey, typeCode: tcodes[Self.lockKey] ?? 0, value: 1)
+        } else if !pendingSets.isEmpty {
             let item = pendingSets.removeFirst()
             await performSet(spec, key: item.key, typeCode: item.typeCode, value: item.value)
         } else if let next = pendingReadbacks.min(by: { $0.value.due < $1.value.due }),
