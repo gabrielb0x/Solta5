@@ -10,6 +10,11 @@ packages:
   Solta5Core:
     path: Packages/Solta5Core
 
+settingGroups:
+  appVersion:
+    MARKETING_VERSION: "2.2.0"
+    CURRENT_PROJECT_VERSION: "26"
+
 targets:
   Solta5:
     type: application
@@ -17,6 +22,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: App/Sources
+      - path: Shared
       - path: App/Resources/Assets.xcassets
       - path: App/Resources/Localization
       - path: CHANGELOG.md
@@ -24,12 +30,13 @@ targets:
     dependencies:
       - package: Solta5Core
         product: Solta5Core
+      - target: Solta5LiveActivity
+        embed: true
     settings:
+      groups: [appVersion]
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.solta5.app
         PRODUCT_NAME: Solta5
-        MARKETING_VERSION: "2.1.11"
-        CURRENT_PROJECT_VERSION: "25"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: App/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
@@ -37,6 +44,26 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_VERSION: "5.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+  Solta5LiveActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Shared
+      - path: LiveActivity/Sources
+      - path: LiveActivity/Resources/Localization
+    settings:
+      groups: [appVersion]
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.solta5.app.LiveActivity
+        PRODUCT_NAME: Solta5LiveActivity
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: LiveActivity/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
 
 schemes:
   Solta5:

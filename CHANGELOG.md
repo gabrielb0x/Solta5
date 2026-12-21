@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.2.0] — 2026-12-21
+
+- Add a customizable Live Activity for the Dynamic Island and Lock Screen while connected to a scooter.
+- Choose from nine telemetry readings for the left, right and expanded positions, with optional app accent color. Outdated readings are hidden.
+
 ## [2.1.11] — 2026-12-20
 
 - Add an optional lock request when connecting to a parked scooter in the foreground, with confirmation before locking the motor.

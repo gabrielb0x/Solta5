@@ -76,6 +76,11 @@ struct AppearanceSettingsView: View {
                 Toggle("Minimize while scrolling", isOn: $appearance.options.minimizeTabBar)
             }
             Section {
+                NavigationLink("Dynamic Island") { LiveActivitySettingsView() }
+            } header: {
+                Text("Live Activities")
+            }
+            Section {
                 Button("Restore appearance defaults") {
                     appearance.options = AppAppearance()
                 }

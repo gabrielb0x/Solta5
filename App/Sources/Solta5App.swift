@@ -14,6 +14,9 @@ struct Solta5App: App {
                 .environment(\.appAppearance, appearance.options)
                 .tint(appearance.options.accent.color)
                 .preferredColorScheme(.dark)
+                .onChange(of: appearance.options, initial: true) { _, options in
+                    model.configureLiveActivity(options)
+                }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     model.setSceneActivity(phase)
                 }

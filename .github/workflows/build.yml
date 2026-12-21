@@ -83,6 +83,7 @@ jobs:
         run: |
           APP="build/DerivedData/Build/Products/Release-iphoneos/Solta5.app"
           test -d "$APP"
+          test -d "$APP/PlugIns/Solta5LiveActivity.appex"
           rm -rf build/Payload
           mkdir -p build/Payload
           cp -R "$APP" build/Payload/

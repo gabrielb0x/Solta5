@@ -199,11 +199,17 @@ struct AppAppearance: Codable, Equatable {
     var minimizeTabBar = true
     private var hideTabTitles: Bool?
     private var tabOrder: [String]?
+    private var activityAppearance: ScooterActivityPreferences?
 
     static let glassTintRange = 0.0...0.45
     private static let defaultGlassTint = 0.26
 
     init() {}
+
+    var liveActivityPreferences: ScooterActivityPreferences {
+        get { activityAppearance ?? ScooterActivityPreferences() }
+        set { activityAppearance = newValue == ScooterActivityPreferences() ? nil : newValue }
+    }
 
     var showTabTitles: Bool {
         get { hideTabTitles != true }

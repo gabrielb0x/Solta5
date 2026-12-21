@@ -1,5 +1,10 @@
 # Nouveautés
 
+## [2.2.0] — 2026-12-21
+
+- Ajoute une activité en direct personnalisable sur la Dynamic Island et l’écran verrouillé pendant la connexion à la trottinette.
+- Choisissez parmi neuf mesures pour les emplacements gauche, droite et agrandi, avec la couleur d’accent de l’app en option. Les mesures trop anciennes sont masquées.
+
 ## [2.1.11] — 2026-12-20
 
 - Ajoute une demande de verrouillage à la connexion au premier plan, avec confirmation que la trottinette est à l’arrêt avant de verrouiller le moteur.

@@ -126,6 +126,11 @@ final class AppModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var statusMessage = ""
     let liveTelemetry = LiveScooterTelemetry()
+    private let liveActivityController = LiveActivityController()
+    private var liveActivityPreferences = ScooterActivityPreferences()
+    private var liveActivityAccent: ScooterActivityColor?
+    private var liveActivitySessionID: UUID?
+    private var liveActivityReadAt: [String: TimeInterval] = [:]
     @Published private(set) var rangeEstimate: RideRangeEstimator.Estimate?
     var estimatedRange: Double? { rangeEstimate.map { $0.kilometers * unitMult } }
     var remainingBatteryCapacityMah: Double? { phase == .ready ? num("1.3") : nil }
@@ -769,6 +774,9 @@ final class AppModel: ObservableObject {
     }
 
     private func tearDownSession() {
+        liveActivitySessionID = nil
+        liveActivityReadAt.removeAll()
+        liveActivityController.end()
         cancelConnectionLockRequest()
         rideArchive.setLinkReady(false)
         saveSnapshot(force: true)
@@ -842,6 +850,11 @@ final class AppModel: ObservableObject {
         @unknown default:
             break
         }
+        if phase == .ready {
+            liveTelemetry.expire(unitMultiplier: unitMult)
+            refreshRangeEstimate(at: ProcessInfo.processInfo.systemUptime)
+        }
+        refreshLiveActivity()
     }
 
     private func flushRideForBackground() {
@@ -985,6 +998,8 @@ final class AppModel: ObservableObject {
     // MARK: - Polling
 
     private func startPolling(_ client: SpecClient) {
+        liveActivitySessionID = UUID()
+        liveActivityReadAt.removeAll()
         ble.setRSSIMonitoring(sceneIsActive && !isInBackground)
         pollTask?.cancel()
         generation += 1
@@ -1004,6 +1019,7 @@ final class AppModel: ObservableObject {
                 guard let self, self.alive(gen) else { return }
                 self.liveTelemetry.expire(unitMultiplier: self.unitMult)
                 self.refreshRangeEstimate(at: ProcessInfo.processInfo.systemUptime)
+                self.refreshLiveActivity()
             }
         }
     }
@@ -1175,7 +1191,9 @@ final class AppModel: ObservableObject {
         if key == "3.5", obj.status == 0 {
             let d = Spec.decodeValue(tcode: obj.tcode, obj.value)
             if case .int(let n) = d {
-                unitMult = Catalog.unitMultiplier(Double(n))
+                let newMultiplier = Catalog.unitMultiplier(Double(n))
+                if unitMult != newMultiplier { liveActivityReadAt.removeValue(forKey: "1.9") }
+                unitMult = newMultiplier
                 liveTelemetry.expire(unitMultiplier: unitMult)
                 if imperial != (unitMult != 1.0) { imperial = unitMult != 1.0 }
             }
@@ -1185,6 +1203,9 @@ final class AppModel: ObservableObject {
             fmt = FormattedProperty(key: fmt.key, siid: fmt.siid, piid: fmt.piid, name: fmt.name, label: fmt.label,
                                     type: fmt.type, secret: fmt.secret, text: "unavailable",
                                     num: nil, rides: fmt.rides, groups: fmt.groups)
+        }
+        if ["1.2", "1.3", "1.9", "3.2"].contains(key), fmt.num != nil {
+            liveActivityReadAt[key] = ProcessInfo.processInfo.systemUptime
         }
         if LiveScooterTelemetry.fastKeys.contains(key) || key == "3.10" || key == Self.movingKey {
             liveTelemetry.record(fmt, unitMultiplier: unitMult)
@@ -1207,6 +1228,54 @@ final class AppModel: ObservableObject {
         if key == Self.lockKey, fmt.num != 0 { cancelConnectionLockRequest() }
         saveSnapshot()
         return fmt
+    }
+
+    // MARK: - Live Activity
+
+    func configureLiveActivity(_ options: AppAppearance) {
+        liveActivityPreferences = options.liveActivityPreferences
+        let rgb = AppAppearance.Accent.RGB(UIColor(options.accent.color).cgColor) ?? options.accent.rgb
+        liveActivityAccent = liveActivityPreferences.useAppAccent
+            ? ScooterActivityColor(red: rgb.red, green: rgb.green, blue: rgb.blue) : nil
+        refreshLiveActivity()
+    }
+
+    private func refreshLiveActivity() {
+        guard liveActivityPreferences.enabled, phase == .ready, let sessionID = liveActivitySessionID else {
+            liveActivityController.end()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let state = ScooterActivityState(
+            leading: activityReading(liveActivityPreferences.leading, at: now),
+            trailing: activityReading(liveActivityPreferences.trailing, at: now),
+            detail: activityReading(liveActivityPreferences.detail, at: now),
+            accent: liveActivityAccent
+        )
+        liveActivityController.refresh(sessionID: sessionID, state: state,
+                                       canStart: sceneIsActive && !isInBackground)
+    }
+
+    private func activityReading(_ metric: ScooterActivityMetric, at now: TimeInterval) -> ScooterActivityReading {
+        func fresh(_ key: String, for age: TimeInterval) -> Double? {
+            guard let received = liveActivityReadAt[key], now - received <= age else { return nil }
+            return num(key)
+        }
+
+        let live = liveTelemetry.reading
+        let measurement: (Double?, String)
+        switch metric {
+        case .averageSpeed: measurement = (live.speed, speedUnit)
+        case .battery: measurement = (fresh("1.2", for: 20), "%")
+        case .batteryCapacity: measurement = (fresh("1.3", for: 20), "mAh")
+        case .power: measurement = (live.electricalWatts, "W")
+        case .range: measurement = (estimatedRange, distanceUnit)
+        case .tripDistance: measurement = (fresh("1.9", for: 30), distanceUnit)
+        case .voltage: measurement = (live.voltage, "V")
+        case .current: measurement = (live.current, "A")
+        case .batteryTemperature: measurement = (fresh("3.2", for: 45), "°C")
+        }
+        return ScooterActivityReading(metric: metric, value: measurement.0, unit: measurement.1)
     }
 
     // MARK: - Ride range
