@@ -169,8 +169,12 @@ final class AppModel: ObservableObject {
     @Published var autoLockRequest: Bool {
         didSet {
             UserDefaults.standard.set(autoLockRequest, forKey: Self.autoLockRequestKey)
+            if autoLockRequest { autoUnlockProfileID = nil }
             if !autoLockRequest { cancelConnectionLockRequest() }
         }
+    }
+    @Published private(set) var autoUnlockProfileID: String? {
+        didSet { UserDefaults.standard.set(autoUnlockProfileID, forKey: Self.autoUnlockProfileKey) }
     }
     /// Opt-in developer tools: raw property explorer + experimental writes.
     @Published var developerMode: Bool { didSet { UserDefaults.standard.set(developerMode, forKey: AppModel.developerModeKey) } }
@@ -270,6 +274,7 @@ final class AppModel: ObservableObject {
     private static let autoConnectKey = "solta5.autoConnect"
     private static let autoCruiseKey = "solta5.autoCruise"
     private static let autoLockRequestKey = "solta5.autoLockRequest"
+    private static let autoUnlockProfileKey = "solta5.autoUnlockProfileID"
     private static let developerModeKey = "solta5.developerMode"
     private static let livePushKey = "solta5.livePush"
     private static let backgroundReadingsKey = "solta5.backgroundReadings"
@@ -289,11 +294,15 @@ final class AppModel: ObservableObject {
         autoConnect = defaults.object(forKey: AppModel.autoConnectKey) as? Bool ?? true
         autoCruise = defaults.object(forKey: AppModel.autoCruiseKey) as? Bool ?? false
         autoLockRequest = defaults.bool(forKey: Self.autoLockRequestKey)
+        autoUnlockProfileID = defaults.string(forKey: Self.autoUnlockProfileKey)
         developerMode = defaults.object(forKey: AppModel.developerModeKey) as? Bool ?? false
         livePush = defaults.object(forKey: AppModel.livePushKey) as? Bool ?? true
         backgroundReadings = defaults.object(forKey: AppModel.backgroundReadingsKey) as? Bool ?? true
         autoRideCapture = defaults.object(forKey: AppModel.autoRideCaptureKey) as? Bool ?? true
         loadProfiles()
+        if hasPin || autoLockRequest || !profiles.contains(where: { $0.id == autoUnlockProfileID }) {
+            autoUnlockProfileID = nil
+        }
         restoreCloudSession()
         cloud.onLog = { [weak self] line in
             Task { @MainActor in self?.appendLoginLog(line) }
@@ -593,6 +602,7 @@ final class AppModel: ObservableObject {
     }
 
     func deleteProfile(_ profile: ScooterProfile) {
+        if autoUnlockProfileID == profile.id { autoUnlockProfileID = nil }
         if currentProfile?.id == profile.id, [.connecting, .login, .ready].contains(phase) { disconnect() }
         if lastAuthenticatedPeripheralID?.uuidString == profile.id { lastAuthenticatedPeripheralID = nil }
         profiles.removeAll { $0.id == profile.id }
@@ -732,6 +742,9 @@ final class AppModel: ObservableObject {
             }
             currentProfile = profile
             saveProfiles()
+            if let selectedID = autoUnlockProfileID, !profiles.contains(where: { $0.id == selectedID }) {
+                autoUnlockProfileID = nil
+            }
             if pendingLtmkHex == profile.ltmkHex { pendingLtmkHex = nil; pendingDeviceName = nil; pendingMac = nil; pendingDid = nil }
             lastAuthenticatedPeripheralID = device.id
             autoConnectAttempts[device.id] = nil
@@ -1098,6 +1111,7 @@ final class AppModel: ObservableObject {
     private func pollLoop(_ spec: SpecClient, _ gen: Int) async {
         let autoCruiseOnSetup = autoCruise && sceneIsActive
         let offerLockOnSetup = autoLockRequest && sceneIsActive && !rideArchive.sessionOpen
+        let autoUnlockOnSetup = canUnlockOnConnection
         var unitsPending = true
         var activePlan: PollPlan?
         while alive(gen) {
@@ -1115,6 +1129,7 @@ final class AppModel: ObservableObject {
                 await readOne(spec, 3, 5, timeoutMs: 800)
                 if autoCruiseOnSetup, plan == .foreground, sceneIsActive, alive(gen) { await applyAutoCruise(spec) }
                 if offerLockOnSetup, plan == .foreground, alive(gen) { await offerConnectionLock(spec, generation: gen) }
+                if autoUnlockOnSetup, plan == .foreground, alive(gen) { await unlockOnConnection(spec, generation: gen) }
                 continue
             }
             if plan == .foreground, sceneIsActive { await applyPendingWork(spec) }
@@ -1473,11 +1488,45 @@ final class AppModel: ObservableObject {
 
     func setCruise(_ on: Bool) { setBool(AppModel.cruiseKey, on) }
 
-    /// Lock / unlock. The UI asks for confirmation (and the PIN to unlock) before calling this.
+    /// Lock / unlock after manual confirmation or the saved scooter's authorized connection preference.
     func setLocked(_ locked: Bool) {
         guard phase == .ready, let w = Catalog.writable[AppModel.lockKey] else { return }
         cancelConnectionLockRequest()
         enqueue(key: AppModel.lockKey, typeCode: tcodes[AppModel.lockKey] ?? w.type, value: locked ? 1 : 0)
+    }
+
+    func setAutoUnlockProfileID(_ profileID: String?) {
+        guard let profileID else {
+            autoUnlockProfileID = nil
+            return
+        }
+        guard !hasPin, profiles.contains(where: { $0.id == profileID }) else { return }
+        autoLockRequest = false
+        autoUnlockProfileID = profileID
+    }
+
+    private var canUnlockOnConnection: Bool {
+        #if canImport(UIKit)
+        guard UIApplication.shared.applicationState == .active else { return false }
+        #endif
+        guard let profileID = autoUnlockProfileID, currentProfile?.id == profileID,
+              lastAuthenticatedPeripheralID?.uuidString == profileID,
+              profiles.contains(where: { $0.id == profileID }) else { return false }
+        return !hasPin && !autoLockRequest && phase == .ready && sceneIsActive && !isInBackground &&
+            !rideMode && !rideArchive.sessionOpen && !rideMotion.isMoving &&
+            !busyKeys.contains(Self.lockKey) && pendingSets.isEmpty
+    }
+
+    private func unlockOnConnection(_ client: SpecClient, generation gen: Int) async {
+        guard alive(gen), client === spec, canUnlockOnConnection else { return }
+        let lock = await readOne(client, 2, 2, timeoutMs: 800)
+        guard alive(gen), client === spec, canUnlockOnConnection, lock?.num == 1 else { return }
+        let motion = await readOne(client, 2, 7, timeoutMs: 800)
+        guard alive(gen), client === spec, canUnlockOnConnection,
+              motion?.num == 0, num(Self.movingKey) == 0, num(Self.lockKey) == 1 else { return }
+        // Use the ordinary authenticated unlock control and process it in this foreground turn.
+        setLocked(false)
+        await applyPendingWork(client)
     }
 
     // The BLE motion state is cached. Ask the user to confirm that the scooter is parked.
@@ -1797,6 +1846,7 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
         if let pin = pin, !pin.isEmpty {
             UserDefaults.standard.set(sha256Hex(pin), forKey: pinKey)
+            autoUnlockProfileID = nil
         } else {
             UserDefaults.standard.removeObject(forKey: pinKey)
         }

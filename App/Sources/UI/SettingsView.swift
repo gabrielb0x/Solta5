@@ -120,6 +120,25 @@ private struct ConnectionSettingsView: View {
                              icon: "moon.zzz")
                 }
             }
+            Section {
+                Picker(selection: Binding(get: { model.autoUnlockProfileID }, set: model.setAutoUnlockProfileID)) {
+                    Text("Off").tag(String?.none)
+                    ForEach(model.profiles) { profile in
+                        Text(profile.name).tag(Optional(profile.id))
+                    }
+                } label: {
+                    RowLabel(title: "Automatic unlock on connect", icon: "lock.open")
+                }
+                .disabled(model.hasPin || model.profiles.isEmpty)
+            } footer: {
+                if model.hasPin {
+                    Text("Your unlock PIN takes priority over automatic unlocking.")
+                } else if model.profiles.isEmpty {
+                    Text("Connect to your scooter once before enabling automatic unlock.")
+                } else {
+                    Text("Choose a saved scooter to unlock it automatically after a successful foreground connection while parked.")
+                }
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
     }

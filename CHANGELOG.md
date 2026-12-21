@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.2.1] — 2026-12-21
+
+- Add opt-in automatic unlocking for a selected saved scooter when a foreground connection succeeds and the scooter is parked.
+- The unlock PIN takes priority. Automatic unlocking is disabled when a PIN or the lock request option is enabled.
+
 ## [2.2.0] — 2026-12-21
 
 - Add a customizable Live Activity for the Dynamic Island and Lock Screen while connected to a scooter.

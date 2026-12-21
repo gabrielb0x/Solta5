@@ -1,5 +1,10 @@
 # Nouveautés
 
+## [2.2.1] — 2026-12-21
+
+- Ajoute une option de déverrouillage automatique après une connexion réussie au premier plan, lorsque la trottinette sélectionnée est à l’arrêt.
+- Le code PIN de déverrouillage reste prioritaire. L’option se désactive lorsqu’un PIN ou la demande de verrouillage est activé.
+
 ## [2.2.0] — 2026-12-21
 
 - Ajoute une activité en direct personnalisable sur la Dynamic Island et l’écran verrouillé pendant la connexion à la trottinette.
